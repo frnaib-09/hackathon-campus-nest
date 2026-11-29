@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Enums\Role;
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Token (Sanctum) auth with one portal per role:
+ *   /api/auth/{teacher|student}/register   (admins are built in, see DatabaseSeeder)
+ *   /api/auth/{admin|teacher|student}/login
+ * A user can only sign in through the portal that matches their role.
+ */
+class AuthController extends Controller
+{
+    public function register(Request $request, Role $role): JsonResponse
+    {
+        $rules = [
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique(User::class)],
+            'password' => ['required', 'confirmed', Password::defaults()],
+            'university_id' => ['required', 'string', 'max:50', Rule::unique(User::class)],
+            'department' => ['nullable', 'string', 'max:255'],
+        ];
+
+        $data = $request->validate($rules, [
+            'university_id.required' => $role === Role::Student
+                ? 'Please enter your student ID.'
+                : 'Please enter your staff ID.',
+        ]);
+
+        $user = User::create([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'password' => $data['password'],
+            'role' => $role,
+            'university_id' => $data['university_id'] ?? null,
+            'department' => $data['department'] ?? null,
+        ]);
+
+        return $this->tokenResponse($user, 201);
+    }
+
+    public function login(Request $request, Role $role): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'string', 'email'],
+            'password' => ['required', 'string'],
+        ]);
+
+        $user = User::where('email', strtolower($data['email']))->first();
+
+        if (! $user || ! Hash::check($data['password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'email' => 'These credentials do not match our records.',
+            ]);
+        }
+
+        if (! $user->hasRole($role)) {
+            throw ValidationException::withMessages([
+                'email' => "This is not a {$role->label()} account. Please use the {$user->role->label()} sign-in page.",
+            ]);
+        }
+
+        return $this->tokenResponse($user);
+    }
+
+    public function me(Request $request): JsonResponse
+    {
+        return response()->json(['user' => $this->present($request->user())]);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $request->user()->currentAccessToken()->delete();
+
+        return response()->json(['message' => 'Signed out.']);
+    }
+
+    private function tokenResponse(User $user, int $status = 200): JsonResponse
+    {
+        $token = $user->createToken('web', [$user->role->value])->plainTextToken;
+
+        return response()->json([
+            'token' => $token,
+            'user' => $this->present($user),
+        ], $status);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function present(User $user): array
+    {
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => $user->role->value,
+            'university_id' => $user->university_id,
+            'department' => $user->department,
+        ];
+    }
+}
