@@ -20,7 +20,7 @@ Route::prefix('auth')->group(function () {
     });
 
     Route::middleware('auth:sanctum')->group(function () {
-        Route::get('me', [AuthController::class, 'me']);
+        Route::get('me', [AuthController::class, 'me'])->middleware('approved');
         Route::post('logout', [AuthController::class, 'logout']);
     });
 });
@@ -32,7 +32,8 @@ Route::middleware('throttle:120,1')->group(function () {
     Route::get('rooms/{room}/schedule', [RoomController::class, 'schedule']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+// Signed-in routes: only for accounts an admin has approved.
+Route::middleware(['auth:sanctum', 'approved'])->group(function () {
     Route::get('dashboard', DashboardController::class);
     Route::get('notifications', [NotificationController::class, 'index']);
     Route::post('notifications/read', [NotificationController::class, 'readAll']);
@@ -86,5 +87,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('users', [Admin\UserController::class, 'index']);
         Route::post('users/{user}/reset-device', [Admin\UserController::class, 'resetDevice']);
+        Route::post('users/{user}/approve', [Admin\UserController::class, 'approve']);
+        Route::post('users/{user}/reject', [Admin\UserController::class, 'reject']);
     });
 });

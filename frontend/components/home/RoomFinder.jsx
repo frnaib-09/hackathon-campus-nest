@@ -139,7 +139,7 @@ export default function RoomFinder() {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-sm font-semibold text-navy-700">I need:</span>
+          <span className="mr-1 text-sm font-semibold text-navy-700">We need:</span>
           {FEATURES.map((f) => {
             const active = form.features.includes(f.id);
             return (

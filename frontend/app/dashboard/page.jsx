@@ -194,6 +194,19 @@ function AdminOverview({ data }) {
   const total = Object.values(data.by_status).reduce((a, b) => a + b, 0) || 1;
   return (
     <>
+      {s.pending_registrations > 0 && (
+        <Alert tone="warning">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2 font-semibold">
+              <Icon name="users" className="h-4 w-4" />
+              {s.pending_registrations} new {s.pending_registrations === 1 ? "sign-up is" : "sign-ups are"} waiting for your approval.
+            </span>
+            <Button variant="dark" href="/dashboard/users?approval=pending">
+              Review accounts
+            </Button>
+          </div>
+        </Alert>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Waiting for review" value={s.pending} icon="clock" accent="amber" hint="Upcoming pending requests" />
         <StatTile label="Approved today" value={s.today} icon="calendar" accent="green" hint={`${s.live} running right now`} />

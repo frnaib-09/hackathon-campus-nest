@@ -26,15 +26,57 @@ class AuthTest extends TestCase
         ], $overrides);
     }
 
-    public function test_student_can_register_and_gets_a_token(): void
+    public function test_student_can_register_and_waits_for_approval(): void
     {
         $this->postJson('/api/auth/student/register', $this->registration(['batch' => 'cse 52']))
             ->assertJsonPath('user.batch', 'CSE-52')
             ->assertCreated()
             ->assertJsonPath('user.role', 'student')
-            ->assertJsonStructure(['token', 'user' => ['id', 'name', 'email', 'role']]);
+            ->assertJsonPath('pending', true)
+            ->assertJsonPath('user.approval_status', 'pending')
+            ->assertJsonMissingPath('token');
 
-        $this->assertDatabaseHas('users', ['email' => 'ada@uni.edu', 'role' => 'student']);
+        $this->assertDatabaseHas('users', ['email' => 'ada@uni.edu', 'role' => 'student', 'approval_status' => 'pending']);
+    }
+
+    public function test_pending_and_rejected_accounts_cannot_sign_in_until_an_admin_approves(): void
+    {
+        $this->postJson('/api/auth/teacher/register', $this->registration())->assertCreated();
+        $teacher = User::where('email', 'ada@uni.edu')->firstOrFail();
+        $login = ['email' => 'ada@uni.edu', 'password' => 'secret-pass-123'];
+
+        $this->postJson('/api/auth/teacher/login', $login)->assertJsonValidationErrors('email')
+            ->assertJsonFragment(['message' => 'Your account is waiting for an administrator to approve it. You can sign in once it is approved.']);
+
+        // Even with a token, a pending account can't use the API.
+        $this->withToken($teacher->createToken('x')->plainTextToken)->getJson('/api/dashboard')->assertForbidden();
+        $this->app['auth']->forgetGuards(); // the test client keeps the last resolved user otherwise
+
+        $admin = User::factory()->role(Role::Admin)->create();
+        $adminToken = $admin->createToken('a')->plainTextToken;
+        $this->withToken($adminToken)->getJson('/api/admin/users?approval=pending')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.email', 'ada@uni.edu');
+        $this->withToken($adminToken)->getJson('/api/dashboard')->assertJsonPath('stats.pending_registrations', 1);
+
+        // Rejected: sign-in shows the reason.
+        $this->withToken($adminToken)->postJson("/api/admin/users/{$teacher->id}/reject", [])->assertJsonValidationErrors('reason');
+        $this->withToken($adminToken)->postJson("/api/admin/users/{$teacher->id}/reject", ['reason' => 'Not on the staff list'])->assertOk();
+        $this->postJson('/api/auth/teacher/login', $login)->assertJsonValidationErrors('email')
+            ->assertJsonFragment(['message' => 'Your registration was not approved: Not on the staff list Contact the administration office if this is a mistake.']);
+
+        // Approved: sign-in works.
+        $this->withToken($adminToken)->postJson("/api/admin/users/{$teacher->id}/approve")->assertOk();
+        $this->assertSame('approved', $teacher->fresh()->approval_status);
+        $this->postJson('/api/auth/teacher/login', $login)->assertOk()->assertJsonStructure(['token']);
+    }
+
+    public function test_only_admins_approve_registrations(): void
+    {
+        $student = User::factory()->create(['role' => Role::Student, 'approval_status' => 'pending']);
+        $teacher = User::factory()->role(Role::Teacher)->create();
+
+        $this->withToken($teacher->createToken('t')->plainTextToken)->postJson("/api/admin/users/{$student->id}/approve")->assertForbidden();
+        $this->assertSame('pending', $student->fresh()->approval_status);
     }
 
     public function test_teacher_can_register(): void

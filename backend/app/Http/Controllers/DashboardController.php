@@ -162,6 +162,7 @@ class DashboardController extends Controller
                 'students' => User::where('role', Role::Student)->count(),
                 'teachers' => User::where('role', Role::Teacher)->count(),
                 'check_ins' => Attendance::count(),
+                'pending_registrations' => User::where('approval_status', User::PENDING)->where('role', '!=', Role::Admin->value)->count(),
             ],
             'impact' => $this->impact(),
             'by_status' => collect(BookingStatus::cases())->mapWithKeys(fn ($s) => [$s->value => (int) ($byStatus[$s->value] ?? 0)]),

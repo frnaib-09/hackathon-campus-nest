@@ -18,11 +18,13 @@ class UserController extends Controller
         $data = $request->validate([
             'role' => ['nullable', Rule::enum(Role::class)],
             'q' => ['nullable', 'string', 'max:100'],
+            'approval' => ['nullable', Rule::in([User::PENDING, User::APPROVED, User::REJECTED])],
         ]);
 
         return UserResource::collection(
             User::withCount('bookings')->withReliabilityCounts()
                 ->when($data['role'] ?? null, fn ($q, $r) => $q->where('role', $r))
+                ->when($data['approval'] ?? null, fn ($q, $a) => $q->where('approval_status', $a))
                 ->when($data['q'] ?? null, fn ($q, $s) => $q->where(fn ($w) => $w
                     ->where('name', 'like', "%{$s}%")
                     ->orWhere('email', 'like', "%{$s}%")
@@ -41,5 +43,40 @@ class UserController extends Controller
         $user->resetDevice();
 
         return response()->json(['message' => "{$user->name} can now sign in on a new device."]);
+    }
+
+    /** POST /admin/users/{user}/approve — the student/teacher can now sign in and book. */
+    public function approve(Request $request, User $user): JsonResponse
+    {
+        abort_if($user->isAdmin(), 422, 'Admin accounts do not need approval.');
+
+        $user->forceFill([
+            'approval_status' => User::APPROVED,
+            'approved_at' => now(),
+            'approved_by' => $request->user()->id,
+            'rejection_reason' => null,
+        ])->save();
+
+        return response()->json(['message' => "{$user->name} is approved and can sign in now."]);
+    }
+
+    /** POST /admin/users/{user}/reject {reason} — blocks the account; its sign-ins are refused with the reason. */
+    public function reject(Request $request, User $user): JsonResponse
+    {
+        abort_if($user->isAdmin(), 422, 'Admin accounts cannot be rejected.');
+        abort_if($user->id === $request->user()->id, 422, 'You cannot reject your own account.');
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:500']], [
+            'reason.required' => 'Tell the person why (they see this when they try to sign in).',
+        ]);
+
+        $user->forceFill([
+            'approval_status' => User::REJECTED,
+            'approved_at' => null,
+            'approved_by' => $request->user()->id,
+            'rejection_reason' => trim($data['reason']),
+        ])->save();
+        $user->tokens()->delete(); // signed out everywhere
+
+        return response()->json(['message' => "{$user->name}'s registration was rejected."]);
     }
 }

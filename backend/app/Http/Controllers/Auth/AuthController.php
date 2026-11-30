@@ -50,13 +50,20 @@ class AuthController extends Controller
             'batch' => User::normalizeBatch($data['batch'] ?? null),
         ]);
 
+        // New students and teachers wait for an admin before they can sign in (no token yet).
+        $user->forceFill(['approval_status' => User::PENDING])->save();
+
         // Signing up counts as the first login: bind this device straight away.
         $deviceId = trim((string) $request->input('device_id'));
         if ($user->needsDeviceBinding() && $deviceId !== '' && strlen($deviceId) <= 64) {
             $user->bindDevice($deviceId);
         }
 
-        return $this->tokenResponse($user, 201);
+        return response()->json([
+            'pending' => true,
+            'message' => 'Account created. An administrator will check your details and approve it; you can sign in after that.',
+            'user' => $this->present($user->fresh()),
+        ], 201);
     }
 
     public function login(Request $request, Role $role): JsonResponse
@@ -79,6 +86,11 @@ class AuthController extends Controller
             throw ValidationException::withMessages([
                 'email' => "This is not a {$role->label()} account. Please use the {$user->role->label()} sign-in page.",
             ]);
+        }
+
+        // Sign-ups must be approved by an admin first.
+        if ($blocked = $user->approvalBlockMessage()) {
+            throw ValidationException::withMessages(['email' => $blocked]);
         }
 
         // Anti-proxy: a student account works on one device. The first login binds it.
@@ -133,6 +145,7 @@ class AuthController extends Controller
             'department' => $user->department,
             'batch' => $user->batch,
             'device_bound' => $user->device_id !== null,
+            'approval_status' => $user->isAdmin() ? User::APPROVED : ($user->approval_status ?? User::APPROVED),
         ];
     }
 }

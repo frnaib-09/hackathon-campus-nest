@@ -27,6 +27,9 @@ class UserResource extends JsonResource
             'over_declared' => $this->when(isset($this->over_declared_count), fn () => (int) $this->over_declared_count),
             'reliability' => $this->when(isset($this->no_shows_count, $this->over_declared_count),
                 fn () => User::reliabilityScore((int) $this->no_shows_count, (int) $this->over_declared_count)),
+            // Registration approval (admin only).
+            'approval_status' => $this->when($request->user()?->isAdmin(), fn () => $this->isAdmin() ? User::APPROVED : ($this->approval_status ?? User::APPROVED)),
+            'rejection_reason' => $this->when($request->user()?->isAdmin(), fn () => $this->rejection_reason),
             'created_at' => $this->created_at?->toIso8601ZuluString(),
             'bookings_count' => $this->whenCounted('bookings'),
         ];

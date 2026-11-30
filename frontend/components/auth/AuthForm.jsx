@@ -156,6 +156,7 @@ export default function AuthForm({ role, mode }) {
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [registered, setRegistered] = useState(null); // message after a sign-up that awaits approval
   const formRef = useRef(null);
 
   const fillDemo = ({ email, password }) => {
@@ -180,7 +181,13 @@ export default function AuthForm({ role, mode }) {
     setMessage(null);
     const payload = Object.fromEntries(new FormData(e.currentTarget));
     try {
-      await authenticate(role, mode, payload);
+      const result = await authenticate(role, mode, payload);
+      if (result?.pending) {
+        // Sign-up done, but the account must be approved by an admin before signing in.
+        setRegistered(result.message);
+        setBusy(false);
+        return;
+      }
       router.replace(nextPath());
     } catch (err) {
       const { message: msg, fields } = readApiError(err);
@@ -251,13 +258,32 @@ export default function AuthForm({ role, mode }) {
             </div>
           )}
 
+          {registered ? (
+            <div className="animate-enter text-center" role="status">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-amber-50 text-amber-700">
+                <Icon name="clock" className="h-7 w-7" />
+              </span>
+              <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-navy-900">Waiting for approval</h1>
+              <p className="mt-3 text-navy-600">{registered}</p>
+              <p className="mt-2 text-sm text-navy-500">
+                An administrator checks that every {cfg.label.toLowerCase()} account belongs to a real member of the university before it can book rooms.
+              </p>
+              <Link
+                href={authPath(role, "login")}
+                className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-navy-900 px-5 py-3 font-semibold text-white transition hover:bg-navy-700"
+              >
+                Go to sign in
+              </Link>
+            </div>
+          ) : (
+            <>
           <h1 className="text-3xl font-extrabold tracking-tight text-navy-900">
             {isLogin ? "Welcome back" : "Create your account"}
           </h1>
           <p className="mt-2 text-navy-500">
             {isLogin
               ? `Sign in to your ${cfg.label.toLowerCase()} account.`
-              : `Sign up as a ${cfg.label.toLowerCase()} to start booking rooms.`}
+              : `Sign up as a ${cfg.label.toLowerCase()}. An administrator approves new accounts before they can book rooms.`}
           </p>
 
           {message && (
@@ -331,8 +357,10 @@ export default function AuthForm({ role, mode }) {
               )}
             </button>
           </form>
+            </>
+          )}
 
-          {role !== "admin" && (
+          {role !== "admin" && !registered && (
             <p className="mt-8 text-center text-sm text-navy-500">
               {isLogin ? "Don't have an account?" : "Already have an account?"}{" "}
               <Link href={authPath(role, isLogin ? "register" : "login")} className="font-semibold text-brand-600 transition-colors hover:text-brand-700">

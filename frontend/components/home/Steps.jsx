@@ -24,8 +24,7 @@ export default function Steps() {
       <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
         <SectionHeading dark center eyebrow="How it works" title="From search to seat in three steps." />
 
-        <ol className="relative mt-16 grid gap-6 md:grid-cols-3">
-          <div className="absolute top-10 right-[17%] left-[17%] hidden border-t-2 border-dashed border-white/20 md:block" />
+        <ol className="mt-16 grid gap-6 md:grid-cols-3">
           {STEPS.map((s, i) => (
             <Reveal as="li" key={s.title} delay={i * 180} className="relative rounded-2xl bg-white/[0.06] p-7 text-center ring-1 ring-white/10 transition-colors hover:bg-white/[0.09]">
               <span className="relative mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-brand-500 text-white shadow-lg shadow-brand-500/30">

@@ -32,7 +32,34 @@ class User extends Authenticatable
             'password' => 'hashed',
             'role' => Role::class,
             'device_bound_at' => 'datetime',
+            'approved_at' => 'datetime',
         ];
+    }
+
+    /** Same default as the column: only registration sets "pending". */
+    protected $attributes = ['approval_status' => 'approved'];
+
+    public const PENDING = 'pending';
+
+    public const APPROVED = 'approved';
+
+    public const REJECTED = 'rejected';
+
+    /** Admins are always approved; students/teachers need an admin to approve their sign-up. */
+    public function isApproved(): bool
+    {
+        return $this->isAdmin() || $this->approval_status === self::APPROVED;
+    }
+
+    /** Why this account can't sign in yet, or null if it can. */
+    public function approvalBlockMessage(): ?string
+    {
+        return match (true) {
+            $this->isApproved() => null,
+            $this->approval_status === self::REJECTED => 'Your registration was not approved'
+                .($this->rejection_reason ? ": {$this->rejection_reason}" : '.').' Contact the administration office if this is a mistake.',
+            default => 'Your account is waiting for an administrator to approve it. You can sign in once it is approved.',
+        };
     }
 
     /**

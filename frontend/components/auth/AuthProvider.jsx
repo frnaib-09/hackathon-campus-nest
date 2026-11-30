@@ -30,6 +30,8 @@ export default function AuthProvider({ children }) {
   const authenticate = useCallback(async (role, mode, payload) => {
     // The device ID binds a student account to this browser (anti-proxy attendance).
     const { data } = await api.post(`/auth/${role}/${mode}`, { ...payload, device_id: getDeviceId() });
+    // New sign-ups get no token: an admin must approve the account first.
+    if (data.pending || !data.token) return { pending: true, message: data.message, user: data.user };
     tokenStore.set(data.token);
     setUser(data.user);
     return data.user;

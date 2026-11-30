@@ -614,15 +614,31 @@ function BatchNotice({ user, startAt, endAt }) {
   );
 }
 
-/** Purpose = class: choose the department, then the teacher whose class it is. */
+/**
+ * Purpose = class: choose the teacher whose class it is. Every teacher is listed, because a course
+ * can be taught by a guest teacher from another faculty (e.g. a BBA teacher for a CSE management
+ * course). Teachers are grouped by department, the student's own department first; the department
+ * filter only narrows the list.
+ */
 function TeacherPicker({ user, error, startAt, endAt }) {
   const { data } = useLoad("/teachers");
-  const [dept, setDept] = useState(user.department ?? "");
+  const [dept, setDept] = useState("");
   const [teacherId, setTeacherId] = useState(user.role === "teacher" ? String(user.id) : "");
   const teachers = data?.data ?? [];
   const departments = data?.departments ?? [];
-  const deptKnown = departments.includes(dept);
-  const shown = teachers.filter((t) => !dept || !deptKnown || t.department === dept);
+  const shown = teachers.filter((t) => !dept || t.department === dept);
+
+  // Groups for <optgroup>: own department first, then the rest alphabetically, "No department" last.
+  const groups = Object.entries(
+    shown.reduce((acc, t) => {
+      const key = t.department || "No department";
+      (acc[key] ??= []).push(t);
+      return acc;
+    }, {}),
+  ).sort(([a], [b]) => {
+    const rank = (d) => (d === user.department ? 0 : d === "No department" ? 2 : 1);
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
 
   const check = useLoad(teacherId ? "/bookings/batch-check" : null, {
     teacher_id: teacherId,
@@ -637,8 +653,8 @@ function TeacherPicker({ user, error, startAt, endAt }) {
         <Icon name="users" className="h-4 w-4 text-brand-600" />
         Whose class is this? The teacher can see this booking (with your batch) and cancel it if it&apos;s a mistake.
       </p>
-      <Field label="Department / faculty">
-        <select className={inputClass} value={deptKnown ? dept : ""} onChange={(e) => { setDept(e.target.value); setTeacherId(""); }}>
+      <Field label="Teacher's department / faculty" optional hint="Guest teachers from other faculties are included.">
+        <select className={inputClass} value={dept} onChange={(e) => { setDept(e.target.value); setTeacherId(""); }}>
           <option value="">All departments</option>
           {departments.map((d) => (
             <option key={d} value={d}>
@@ -652,12 +668,15 @@ function TeacherPicker({ user, error, startAt, endAt }) {
           <option value="" disabled>
             {data ? (shown.length ? "Choose a teacher…" : "No teachers in this department") : "Loading teachers…"}
           </option>
-          {shown.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-              {t.id === user.id ? " (me)" : ""}
-              {!deptKnown || !dept ? ` · ${t.department ?? "No department"}` : ""}
-            </option>
+          {groups.map(([department, list]) => (
+            <optgroup key={department} label={department === user.department ? `${department} (your department)` : department}>
+              {list.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                  {t.id === user.id ? " (me)" : ""}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </Field>
