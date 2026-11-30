@@ -110,10 +110,31 @@ class AttendanceController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
-        $room = $booking->room;
 
         if ($booking->status !== BookingStatus::Approved) {
             throw ValidationException::withMessages(['token' => 'This session is not active (it was cancelled or never approved).']);
+        }
+
+        $type = $booking->type();
+        $isOrganizer = $booking->user_id === $user->id || ($type->takesAttendance() && $booking->teacher_id === $user->id);
+
+        // Meetings / club events / other: no student attendance. The organizer scans once = room check-in.
+        // Classes scanned by their teacher (or a teacher-booker) also just check the room in.
+        if (! $type->takesAttendance() || $user->role !== Role::Student) {
+            if (! $isOrganizer) {
+                throw ValidationException::withMessages(['token' => $type->takesAttendance()
+                    ? 'Only students check in to classes. Teachers see the attendance list in their dashboard.'
+                    : "\"{$booking->title}\" is a {$type->label()}: no attendance is taken. Only the person who booked it checks the room in."]);
+            }
+            if ($booking->checked_in_at) {
+                return $this->organizerResponse($booking, false);
+            }
+            $this->guardWindow($booking);
+            $this->guardDevice($user, $request, null);
+            $this->guardLocation($booking, $request);
+            $booking->markCheckedIn();
+
+            return $this->organizerResponse($booking, true);
         }
 
         // Scanning twice is harmless: say so before any other check.
@@ -122,54 +143,9 @@ class AttendanceController extends Controller
             return $this->scanResponse($booking, $existing, false);
         }
 
-        $window = $booking->attendanceWindowState();
-        if ($window === 'not_open') {
-            throw ValidationException::withMessages([
-                'token' => 'Attendance opens when the session starts, at '.$booking->start_at->toIso8601ZuluString().'. Scan again then.',
-            ]);
-        }
-        if ($window === 'closed') {
-            throw ValidationException::withMessages(['token' => 'Attendance window closed, ask your teacher.']);
-        }
-
-        // Device binding (anti-proxy): one account ↔ one phone, one phone ↔ one student per booking.
-        $deviceId = null;
-        if ($user->needsDeviceBinding()) {
-            $deviceId = trim((string) $request->input('device_id'));
-            if ($deviceId === '') {
-                throw ValidationException::withMessages(['device_id' => 'Your device could not be identified. Reload the page and try again.']);
-            }
-            if (! $user->bindDevice($deviceId)) {
-                throw ValidationException::withMessages([
-                    'device_id' => 'Your account is linked to a different device. Use your own phone, or ask an admin to reset your device.',
-                ]);
-            }
-            if (Attendance::where('booking_id', $booking->id)->where('device_id', $deviceId)->exists()) {
-                throw ValidationException::withMessages([
-                    'device_id' => 'This device has already been used to check in a student for this session.',
-                ]);
-            }
-        }
-
-        // Location: the phone must be inside the room's radius.
-        $lat = $request->filled('latitude') ? (float) $request->input('latitude') : null;
-        $lng = $request->filled('longitude') ? (float) $request->input('longitude') : null;
-        $distance = null;
-        if ($room->hasLocation() && $lat !== null && $lng !== null) {
-            $distance = (int) round($room->distanceTo($lat, $lng));
-        }
-        if (config('attendance.location_check') && $room->hasLocation()) {
-            if ($distance === null) {
-                throw ValidationException::withMessages([
-                    'location' => 'Turn on location access so we can confirm you are in the room, then try again.',
-                ]);
-            }
-            if ($distance > $room->radius()) {
-                throw ValidationException::withMessages([
-                    'location' => "You seem to be about {$distance} m from {$room->name}. You must be within {$room->radius()} m to check in.",
-                ]);
-            }
-        }
+        $this->guardWindow($booking);
+        $deviceId = $this->guardDevice($user, $request, $booking);
+        [$lat, $lng, $distance] = $this->guardLocation($booking, $request);
 
         try {
             $attendance = Attendance::create([
@@ -196,6 +172,91 @@ class AttendanceController extends Controller
         $booking->markCheckedIn();
 
         return $this->scanResponse($booking, $attendance, true);
+    }
+
+    private function organizerResponse(Booking $booking, bool $created): JsonResponse
+    {
+        return response()->json([
+            'message' => $created
+                ? "Room checked in for {$booking->title}. It won't be released as a no-show."
+                : "The room was already checked in for {$booking->title}.",
+            'already' => ! $created,
+            'organizer' => true,
+            'booking' => new BookingResource($booking),
+        ], $created ? 201 : 200);
+    }
+
+    /** Scans only count from the start until start + ATTENDANCE_WINDOW_MINUTES. */
+    private function guardWindow(Booking $booking): void
+    {
+        $window = $booking->attendanceWindowState();
+        if ($window === 'not_open') {
+            throw ValidationException::withMessages([
+                'token' => 'Attendance opens when the session starts, at '.$booking->start_at->toIso8601ZuluString().'. Scan again then.',
+            ]);
+        }
+        if ($window === 'closed') {
+            throw ValidationException::withMessages(['token' => $booking->type()->takesAttendance()
+                ? 'Attendance window closed, ask your teacher.'
+                : 'The check-in window for this booking has closed (it is only open for the first '.Booking::windowMinutes().' minutes).']);
+        }
+    }
+
+    /**
+     * Device binding (anti-proxy): one account ↔ one phone. With $booking (student attendance),
+     * also one phone ↔ one student per booking. Returns the device ID to store, if any.
+     */
+    private function guardDevice(User $user, Request $request, ?Booking $booking): ?string
+    {
+        if (! $user->needsDeviceBinding()) {
+            return null;
+        }
+        $deviceId = trim((string) $request->input('device_id'));
+        if ($deviceId === '') {
+            throw ValidationException::withMessages(['device_id' => 'Your device could not be identified. Reload the page and try again.']);
+        }
+        if (! $user->bindDevice($deviceId)) {
+            throw ValidationException::withMessages([
+                'device_id' => 'Your account is linked to a different device. Use your own phone, or ask an admin to reset your device.',
+            ]);
+        }
+        if ($booking && Attendance::where('booking_id', $booking->id)->where('device_id', $deviceId)->exists()) {
+            throw ValidationException::withMessages([
+                'device_id' => 'This device has already been used to check in a student for this session.',
+            ]);
+        }
+
+        return $deviceId;
+    }
+
+    /**
+     * Location: the phone must be inside the room's radius (ATTENDANCE_LOCATION_CHECK).
+     *
+     * @return array{0: ?float, 1: ?float, 2: ?int} latitude, longitude, distance in metres
+     */
+    private function guardLocation(Booking $booking, Request $request): array
+    {
+        $room = $booking->room;
+        $lat = $request->filled('latitude') ? (float) $request->input('latitude') : null;
+        $lng = $request->filled('longitude') ? (float) $request->input('longitude') : null;
+        $distance = null;
+        if ($room->hasLocation() && $lat !== null && $lng !== null) {
+            $distance = (int) round($room->distanceTo($lat, $lng));
+        }
+        if (config('attendance.location_check') && $room->hasLocation()) {
+            if ($distance === null) {
+                throw ValidationException::withMessages([
+                    'location' => 'Turn on location access so we can confirm you are in the room, then try again.',
+                ]);
+            }
+            if ($distance > $room->radius()) {
+                throw ValidationException::withMessages([
+                    'location' => "You seem to be about {$distance} m from {$room->name}. You must be within {$room->radius()} m to check in.",
+                ]);
+            }
+        }
+
+        return [$lat, $lng, $distance];
     }
 
     private function scanResponse(Booking $booking, Attendance $attendance, bool $created): JsonResponse
@@ -229,6 +290,7 @@ class AttendanceController extends Controller
     {
         $this->authorizeManage($request->user(), $booking);
         abort_if($booking->status !== BookingStatus::Approved, 422, 'The QR code is only available for approved bookings.');
+        abort_unless($booking->type()->takesAttendance(), 422, 'Meetings and events take no attendance: the organizer checks in by scanning the QR on the room door.');
 
         $url = $booking->checkInUrl();
 
@@ -247,6 +309,7 @@ class AttendanceController extends Controller
 
         abort_if($booking->status !== BookingStatus::Approved, 422, 'Only approved bookings can be started. This one may have been released as a no-show.');
         abort_if($booking->hasEnded(), 422, 'This session has already ended.');
+        abort_unless($booking->type()->takesAttendance(), 422, 'For meetings and events, check in by scanning the QR code on the room door.');
         abort_if(now()->lt($booking->start_at->copy()->subMinutes(Booking::CHECK_IN_EARLY_MINUTES)), 422,
             'You can start the session up to '.Booking::CHECK_IN_EARLY_MINUTES.' minutes before it begins.');
 
@@ -297,6 +360,7 @@ class AttendanceController extends Controller
         if ($booking->status !== BookingStatus::Approved) {
             abort(422, 'Attendance can only be taken for approved bookings.');
         }
+        abort_unless($booking->type()->takesAttendance(), 422, 'Meetings and events take no attendance. The organizer reports how many came after it ends.');
 
         // Any student, or the class's own teacher/booker marking themselves present.
         $id = trim($data['university_id']);
@@ -312,6 +376,7 @@ class AttendanceController extends Controller
             ['method' => 'manual', 'checked_in_at' => now()],
         );
         $booking->markCheckedIn();
+        $this->refreshActual($booking);
 
         return (new AttendanceResource($attendance->load('user')))
             ->response()
@@ -323,8 +388,17 @@ class AttendanceController extends Controller
     {
         $this->authorizeManage($request->user(), $attendance->booking);
         $attendance->delete();
+        $this->refreshActual($attendance->booking);
 
         return response()->json(['message' => 'Removed from attendance.']);
+    }
+
+    /** A class that already ended keeps its actual count (and over-declared flag) in step with edits. */
+    private function refreshActual(Booking $booking): void
+    {
+        if ($booking->type()->takesAttendance() && $booking->actual_attendees !== null) {
+            $booking->recordActualAttendees($booking->attendances()->count());
+        }
     }
 
     private function authorizeManage(User $user, Booking $booking): void

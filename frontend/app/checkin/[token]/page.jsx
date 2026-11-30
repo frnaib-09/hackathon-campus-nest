@@ -21,14 +21,14 @@ export default function CheckInPage() {
   const [attempt, setAttempt] = useState(0);
   const sent = useRef(-1);
 
-  // Signed-in students only: sends the token with this device's ID and the phone's location.
+  // Students (class attendance) and organizers (meeting/event room check-in): token + device ID + location.
   useEffect(() => {
     if (!ready) return;
     if (!user) {
       router.replace(`/student/login?next=${encodeURIComponent(`/checkin/${token}`)}`);
       return;
     }
-    if (user.role !== "student" || sent.current === attempt) return;
+    if (user.role === "admin" || sent.current === attempt) return;
     sent.current = attempt;
     submitCheckIn({ token }).then((r) =>
       setState(
@@ -44,9 +44,9 @@ export default function CheckInPage() {
     setAttempt((a) => a + 1);
   };
 
-  const notStudent = ready && user && user.role !== "student";
+  const notStudent = ready && user && user.role === "admin";
   const shown = notStudent
-    ? { status: "error", text: "Only students check in with room QR codes. Teachers see the attendance list in their dashboard." }
+    ? { status: "error", text: "Admins don't check in. Sign in as the student or the person who booked the room." }
     : state;
   const ok = shown.status === "ok" || shown.status === "already";
 

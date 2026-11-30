@@ -103,6 +103,29 @@ class DashboardController extends Controller
 
         $approvedPast = Booking::where('status', BookingStatus::Approved->value)->where('start_at', '<=', now()->utc());
 
+        // Utilisation = actual attendees / room capacity, over every booking with a known actual count.
+        $measured = Booking::whereNotNull('actual_attendees')->with('room:id,capacity')->get(['id', 'room_id', 'actual_attendees']);
+        $ratios = $measured->filter(fn (Booking $b) => $b->room?->capacity > 0)
+            ->map(fn (Booking $b) => min(1, $b->actual_attendees / $b->room->capacity));
+
+        // People whose bookings were over-declared or no-shows, worst first, with their reliability.
+        $flagged = User::withReliabilityCounts()
+            ->whereHas('bookings', fn ($q) => $q->where('over_declared', true)
+                ->orWhere(fn ($w) => $w->where('status', 'cancelled')->whereNull('cancelled_by')->where('cancel_reason', 'like', Booking::NO_SHOW_PREFIX.'%')))
+            ->get()
+            ->map(fn (User $u) => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'role' => $u->role->value,
+                'university_id' => $u->university_id,
+                'over_declared' => (int) $u->over_declared_count,
+                'no_shows' => (int) $u->no_shows_count,
+                'reliability' => User::reliabilityScore((int) $u->no_shows_count, (int) $u->over_declared_count),
+            ])
+            ->sortBy([['over_declared', 'desc'], ['no_shows', 'desc']])
+            ->take(8)
+            ->values();
+
         return [
             'total_bookings' => Booking::count(),
             'no_shows' => $noShows->count(),
@@ -112,6 +135,11 @@ class DashboardController extends Controller
             'checked_in_sessions' => (clone $approvedPast)->whereNotNull('checked_in_at')->count(),
             'started_sessions' => (clone $approvedPast)->count(),
             'no_show_minutes' => Booking::noShowMinutes(),
+            'avg_utilisation' => $ratios->isEmpty() ? null : (int) round($ratios->avg() * 100),
+            'measured_bookings' => $ratios->count(),
+            'over_declared' => Booking::where('over_declared', true)->count(),
+            'over_declared_ratio' => (int) (Booking::OVER_DECLARED_RATIO * 100),
+            'flagged_users' => $flagged,
             'trend' => $trend,
         ];
     }

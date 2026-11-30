@@ -42,7 +42,8 @@ class BookingTest extends TestCase
             'room_id' => $this->room->id,
             'start_at' => '2026-12-02T04:00:00Z',
             'end_at' => '2026-12-02T05:30:00Z',
-            'attendees' => 10,
+            'expected_attendees' => 10,
+            'booking_type' => 'meeting',
             'purpose' => 'study_group',
             'title' => 'Group study',
             'reason' => 'Preparing for our final exam together.',
@@ -106,11 +107,11 @@ class BookingTest extends TestCase
         Sanctum::actingAs($this->user());
 
         $this->postJson('/api/bookings', $this->payload(['university_id' => 'WRONG']))->assertJsonValidationErrors('university_id');
-        $this->postJson('/api/bookings', $this->payload(['attendees' => 31]))->assertJsonValidationErrors('attendees');
+        $this->postJson('/api/bookings', $this->payload(['expected_attendees' => 31]))->assertJsonValidationErrors('expected_attendees');
         $this->postJson('/api/bookings', $this->payload(['start_at' => '2026-11-30T04:00:00Z']))->assertJsonValidationErrors('start_at');
         $this->postJson('/api/bookings', $this->payload(['end_at' => '2026-12-02T04:05:00Z']))->assertJsonValidationErrors('end_at');
-        $this->postJson('/api/bookings', $this->payload(['purpose' => 'exam']))->assertJsonValidationErrors('purpose');
-        $this->postJson('/api/bookings', $this->payload(['purpose' => 'class']))->assertJsonValidationErrors('teacher_id');
+        $this->postJson('/api/bookings', $this->payload(['booking_type' => 'class', 'purpose' => 'exam']))->assertJsonValidationErrors('purpose');
+        $this->postJson('/api/bookings', $this->payload(['booking_type' => 'class', 'purpose' => 'class']))->assertJsonValidationErrors('teacher_id');
         $this->postJson('/api/bookings', $this->payload(['batch' => 'EEE-50']))->assertJsonValidationErrors('batch');
         $this->postJson('/api/bookings', $this->payload(['batch' => '']))->assertJsonValidationErrors('batch');
         $this->postJson('/api/bookings', $this->payload(['reason' => 'short']))->assertJsonValidationErrors('reason');
@@ -251,7 +252,7 @@ class BookingTest extends TestCase
         Sanctum::actingAs($student);
         $this->getJson('/api/teachers')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('departments.0', 'CSE');
 
-        $id = $this->postJson('/api/bookings', $this->payload(['purpose' => 'class', 'teacher_id' => $teacher->id]))
+        $id = $this->postJson('/api/bookings', $this->payload(['booking_type' => 'class', 'purpose' => 'class', 'teacher_id' => $teacher->id]))
             ->assertCreated()
             ->assertJsonPath('data.batch', 'CSE-52')
             ->assertJsonPath('data.teacher.id', $teacher->id)

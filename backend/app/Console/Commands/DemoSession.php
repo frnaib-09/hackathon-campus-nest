@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Enums\BookingStatus;
+use App\Enums\BookingType;
 use App\Models\Booking;
 use App\Models\Room;
 use App\Models\User;
@@ -22,7 +23,10 @@ class DemoSession extends Command
         {--room=DEMO-101 : Room code}
         {--minutes=60 : Length of the session}
         {--ago=0 : Start the session this many minutes ago (e.g. 16 = already a no-show, to demo the waitlist)}
-        {--teacher=teacher@campusnest.test : Teacher email}
+        {--type=class : class | meeting | club_event | other}
+        {--teacher=teacher@campusnest.test : Teacher email (classes)}
+        {--organizer=student@campusnest.test : Who booked it (meetings / club events / other)}
+        {--expected=30 : Expected attendees}
         {--waitlist=rafiul@campusnest.test : Student who waits for the room (empty to skip)}
         {--reset-devices : Unbind every student device (fresh demo)}';
 
@@ -30,10 +34,17 @@ class DemoSession extends Command
 
     public function handle(): int
     {
+        $type = BookingType::tryFrom((string) $this->option('type'));
+        if (! $type) {
+            $this->error('--type must be class, meeting, club_event or other.');
+
+            return self::FAILURE;
+        }
         $room = Room::where('code', $this->option('room'))->first();
         $teacher = User::where('email', $this->option('teacher'))->first();
-        if (! $room || ! $teacher) {
-            $this->error('Room or teacher not found. Run `php artisan db:seed` first.');
+        $booker = $type === BookingType::ClassSession ? $teacher : User::where('email', $this->option('organizer'))->first();
+        if (! $room || ! $teacher || ! $booker) {
+            $this->error('Room, teacher or organizer not found. Run `php artisan db:seed` first.');
 
             return self::FAILURE;
         }
@@ -53,17 +64,25 @@ class DemoSession extends Command
             'cancelled_at' => now(),
         ]);
 
+        $isClass = $type === BookingType::ClassSession;
         $booking = Booking::create([
             'room_id' => $room->id,
-            'user_id' => $teacher->id,
-            'teacher_id' => $teacher->id,
+            'user_id' => $booker->id,
+            'teacher_id' => $isClass ? $teacher->id : null,
+            'batch' => $isClass ? null : $booker->batch,
             'start_at' => $start,
             'end_at' => $end,
-            'purpose' => 'class',
-            'title' => 'CSE 499 · Demo class',
-            'reason' => 'Live demo of QR attendance, no-show release and the waitlist.',
-            'attendees' => min(30, $room->capacity),
-            'course_code' => 'CSE499',
+            'booking_type' => $type->value,
+            'purpose' => $type->purposes()[0]->value,
+            'title' => match ($type) {
+                BookingType::ClassSession => 'CSE 499 · Demo class',
+                BookingType::Meeting => 'Demo project meeting',
+                BookingType::ClubEvent => 'Demo club event',
+                BookingType::Other => 'Demo booking',
+            },
+            'reason' => 'Live demo of QR check-in, no-show release and the waitlist.',
+            'expected_attendees' => min((int) $this->option('expected'), $room->capacity),
+            'course_code' => $isClass ? 'CSE499' : null,
             'status' => BookingStatus::Approved,
             'reviewed_at' => now(),
             'admin_note' => 'Demo session.',
@@ -83,6 +102,8 @@ class DemoSession extends Command
                 'end_at' => $end,
                 'status' => WaitlistEntry::WAITING,
                 'details' => [
+                    'booking_type' => 'meeting',
+                    'expected_attendees' => 6,
                     'purpose' => 'study_group',
                     'title' => 'Project team meeting (waitlist)',
                     'reason' => 'Waiting for this room in case the class does not happen.',
@@ -95,10 +116,15 @@ class DemoSession extends Command
         $this->info("Booking #{$booking->id} \"{$booking->title}\" in {$room->name}: {$start->toDateTimeString()} – {$end->toDateTimeString()} UTC");
         $this->line('QR window closes at '.$booking->attendanceWindowClosesAt()->toDateTimeString().' UTC; auto-cancel at '
             .$start->copy()->addMinutes(Booking::noShowMinutes())->toDateTimeString().' UTC if nobody checks in.');
-        $this->line("Teacher: sign in as {$teacher->email}, open Attendance, then this session to show the QR.");
-        $this->line("Check-in URL: {$booking->checkInUrl()}");
+        if ($isClass) {
+            $this->line("Teacher: sign in as {$teacher->email}, open Attendance, then this session to show the QR.");
+            $this->line("Class QR URL: {$booking->checkInUrl()}");
+        } else {
+            $this->line("Organizer: sign in as {$booking->user->email} and scan the QR on the room door (or open the URL below) to check the room in.");
+            $this->line("Room door QR URL: {$room->checkInUrl()}");
+        }
         if ($waiter) {
-            $this->line("Waitlist: {$waiter->email} gets the room (and a notification) if this class is a no-show.");
+            $this->line("Waitlist: {$waiter->email} gets the room (and a notification) if this is a no-show.");
         }
 
         return self::SUCCESS;

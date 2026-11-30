@@ -1,6 +1,6 @@
 import Icon from "../Icon";
 import { StatusBadge } from "./ui";
-import { PURPOSE_LABEL } from "@/lib/rooms";
+import { BOOKING_TYPE_LABEL, PURPOSE_LABEL } from "@/lib/rooms";
 import { fmtRange, fmtDuration } from "@/lib/time";
 
 /** Compact booking summary used in lists. `children` = action buttons. */
@@ -11,6 +11,14 @@ export default function BookingRow({ booking: b, showUser, children }) {
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-bold text-navy-900">{b.title}</p>
           <StatusBadge booking={b} />
+          {b.over_declared && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 ring-1 ring-red-200"
+              title="Fewer than half of the expected people came"
+            >
+              <Icon name="users" className="h-3.5 w-3.5" /> Over-declared
+            </span>
+          )}
         </div>
         <p className="mt-1 flex items-center gap-1.5 text-sm text-navy-600">
           <Icon name="clock" className="h-4 w-4 shrink-0 text-navy-400" />
@@ -20,10 +28,17 @@ export default function BookingRow({ booking: b, showUser, children }) {
           <Icon name="pin" className="h-4 w-4 shrink-0 text-navy-400" />
           {b.room ? `${b.room.name} · ${b.room.building}` : "Room"}
           <span className="text-navy-300">•</span>
-          {PURPOSE_LABEL[b.purpose]}
+          {BOOKING_TYPE_LABEL[b.booking_type] ?? "Booking"}
+          {b.booking_type !== b.purpose && PURPOSE_LABEL[b.purpose] && <span className="text-navy-400">({PURPOSE_LABEL[b.purpose]})</span>}
           <span className="text-navy-300">•</span>
-          {b.attendees} {b.attendees === 1 ? "person" : "people"}
-          {b.attendance_count != null && b.status === "approved" && (
+          {b.actual_attendees != null ? (
+            <span className={b.over_declared ? "font-semibold text-red-700" : ""}>
+              {b.actual_attendees} of {b.expected_attendees} expected came
+            </span>
+          ) : (
+            <>{b.expected_attendees ?? b.attendees} expected</>
+          )}
+          {b.actual_attendees == null && b.booking_type === "class" && b.attendance_count != null && b.status === "approved" && (
             <>
               <span className="text-navy-300">•</span>
               {b.attendance_count} checked in

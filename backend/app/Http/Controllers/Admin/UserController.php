@@ -21,7 +21,7 @@ class UserController extends Controller
         ]);
 
         return UserResource::collection(
-            User::withCount('bookings')
+            User::withCount('bookings')->withReliabilityCounts()
                 ->when($data['role'] ?? null, fn ($q, $r) => $q->where('role', $r))
                 ->when($data['q'] ?? null, fn ($q, $s) => $q->where(fn ($w) => $w
                     ->where('name', 'like', "%{$s}%")

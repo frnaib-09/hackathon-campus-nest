@@ -69,6 +69,8 @@ class Waitlist
                 'start_at' => $start,
                 'end_at' => $end,
                 'purpose' => $d['purpose'] ?? 'other',
+                'booking_type' => $d['booking_type'] ?? null,
+                'expected_attendees' => $d['expected_attendees'] ?? ($d['attendees'] ?? 1),
                 'title' => $d['title'] ?? 'Waitlist booking',
                 'reason' => $d['reason'] ?? 'Room released to the waitlist.',
                 'attendees' => $d['attendees'] ?? 1,

@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
+import AttendanceReport from "@/components/dashboard/AttendanceReport";
 import BookingRow from "@/components/dashboard/BookingRow";
 import { Alert, Button, Empty, Field, Modal, PageHeader, Spinner, StatusBadge, Tabs, inputClass } from "@/components/dashboard/ui";
 import { api, readApiError } from "@/lib/api";
-import { PURPOSE_LABEL } from "@/lib/rooms";
+import { BOOKING_TYPE_LABEL, PURPOSE_LABEL } from "@/lib/rooms";
 import { fmtDateTime, fmtDuration, fmtRange } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
 
@@ -63,8 +64,10 @@ function MyBookings() {
       setStartError(readApiError(err).message ?? "Could not start the session.");
     }
   }
-  const startable = (b) =>
-    b.status === "approved" && !b.checked_in_at && new Date(b.start_at) - 15 * 60000 <= now && new Date(b.end_at) > now;
+  const running = (b) => b.status === "approved" && !b.checked_in_at && new Date(b.start_at) - 15 * 60000 <= now && new Date(b.end_at) > now;
+  // Classes: the teacher/booker can start the session. Meetings/events: the organizer must scan the door QR.
+  const startable = (b) => running(b) && b.booking_type === "class";
+  const mustScan = (b) => running(b) && b.booking_type !== "class" && b.user?.id === user.id;
 
   return (
     <div className="space-y-6">
@@ -84,6 +87,7 @@ function MyBookings() {
       {flash && <Alert tone="success">{flash}</Alert>}
       {startError && <Alert>{startError}</Alert>}
       {error && <Alert>{error}</Alert>}
+      {!isClassTab && !isWaitlist && <AttendanceReport onSaved={reload} />}
       {isWaitlist ? (
         <WaitlistList />
       ) : loading && !data ? (
@@ -112,6 +116,11 @@ function MyBookings() {
               {startable(b) && (
                 <Button variant="dark" icon="check" onClick={() => start(b)}>
                   Start session
+                </Button>
+              )}
+              {mustScan(b) && (
+                <Button variant="dark" icon="qr" href={user.role === "student" ? "/dashboard/attendance" : "/dashboard/attendance?scan=1"}>
+                  Scan door QR to check in
                 </Button>
               )}
               {b.can_cancel && (
@@ -339,10 +348,11 @@ function BookingDetail({ booking: b, showUser }) {
     showUser && b.user && ["Requested by", `${b.user.name} · ${b.user.role} · ${b.user.university_id} · ${b.user.email}`],
     b.batch && ["Batch", b.batch],
     b.teacher && ["Class of", `${b.teacher.name}${b.teacher.department ? ` · ${b.teacher.department}` : ""}`],
-    ["Purpose", PURPOSE_LABEL[b.purpose]],
+    ["Type", `${BOOKING_TYPE_LABEL[b.booking_type] ?? "–"}${PURPOSE_LABEL[b.purpose] && b.purpose !== b.booking_type ? ` (${PURPOSE_LABEL[b.purpose]})` : ""}`],
     ["Title", b.title],
     ["Reason", b.reason],
-    ["People", b.attendees],
+    ["Expected attendees", b.expected_attendees ?? b.attendees],
+    ["Actual attendees", b.actual_attendees != null ? `${b.actual_attendees}${b.over_declared ? " (over-declared: under half of expected)" : ""}` : b.needs_report ? "Not reported yet" : "–"],
     b.course_code && ["Course", b.course_code],
     b.contact_phone && ["Phone", b.contact_phone],
     ["Requested", fmtDateTime(b.created_at)],

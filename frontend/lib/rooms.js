@@ -25,6 +25,17 @@ export const PURPOSES = [
 
 export const PURPOSE_LABEL = Object.fromEntries(PURPOSES.map((p) => [p.id, p.label]));
 
+// Booking type decides how attendance works (API: App\Enums\BookingType). The first purpose is the default.
+//   class → students check in with the QR. Others → only the organizer checks the room in, then reports the turnout.
+export const BOOKING_TYPES = [
+  { id: "class", label: "Class", purposes: ["class", "lab", "exam"], hint: "Students check in with the room QR in the first minutes." },
+  { id: "meeting", label: "Meeting", purposes: ["meeting", "study_group"], hint: "You check the room in by scanning the door QR; afterwards you say how many came." },
+  { id: "club_event", label: "Club event", purposes: ["event"], hint: "You check the room in by scanning the door QR; afterwards you say how many came." },
+  { id: "other", label: "Other", purposes: ["other"], hint: "You check the room in by scanning the door QR; afterwards you say how many came." },
+];
+
+export const BOOKING_TYPE_LABEL = Object.fromEntries(BOOKING_TYPES.map((t) => [t.id, t.label]));
+
 export const STATUS = {
   pending: { label: "Pending review", className: "bg-amber-50 text-amber-800 ring-amber-200", icon: "clock" },
   approved: { label: "Approved", className: "bg-emerald-50 text-emerald-800 ring-emerald-200", icon: "check" },

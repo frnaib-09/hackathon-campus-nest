@@ -4,6 +4,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { useAuth } from "@/components/auth/AuthProvider";
 import BookingRow from "@/components/dashboard/BookingRow";
+import AttendanceReport from "@/components/dashboard/AttendanceReport";
 import ImpactPanel from "@/components/dashboard/ImpactPanel";
 import { Alert, Button, Card, CardTitle, Empty, PageHeader, Spinner, StatTile, StatusBadge } from "@/components/dashboard/ui";
 import { useLoad } from "@/lib/useLoad";
@@ -51,6 +52,7 @@ function MemberOverview({ data, role }) {
   const s = data.stats;
   return (
     <>
+      <AttendanceReport />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Upcoming (approved)" value={s.upcoming} icon="calendar" accent="green" />
         <StatTile label="Waiting for approval" value={s.pending} icon="clock" accent="amber" />

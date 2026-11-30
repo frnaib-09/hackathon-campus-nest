@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\BookingPurpose;
 use App\Enums\BookingStatus;
+use App\Enums\BookingType;
 use App\Enums\Role;
 use App\Http\Resources\BookingResource;
 use App\Models\Booking;
@@ -43,6 +44,7 @@ class BookingController extends Controller
             'status' => ['nullable', Rule::enum(BookingStatus::class)],
             'when' => ['nullable', Rule::in(['upcoming', 'past'])],
             'scope' => ['nullable', Rule::in(['mine', 'assigned', 'teaching'])],
+            'type' => ['nullable', Rule::enum(BookingType::class)],
         ]);
         $scope = $data['scope'] ?? 'mine';
         abort_if($scope !== 'mine' && $user->role !== Role::Teacher, 403);
@@ -54,6 +56,7 @@ class BookingController extends Controller
             ->when($scope === 'assigned', fn ($q) => $q->where('teacher_id', $user->id)->where('user_id', '!=', $user->id))
             ->when($scope === 'teaching', fn ($q) => $q->where(fn ($w) => $w->where('user_id', $user->id)->orWhere('teacher_id', $user->id)))
             ->when($data['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
+            ->when($data['type'] ?? null, fn ($q, $t) => $q->where('booking_type', $t))
             ->when(($data['when'] ?? null) === 'upcoming', fn ($q) => $q->where('end_at', '>', now()->utc())->orderBy('start_at'))
             ->when(($data['when'] ?? null) === 'past', fn ($q) => $q->where('end_at', '<=', now()->utc())->orderByDesc('start_at'))
             ->orderByDesc('start_at')
@@ -88,6 +91,8 @@ class BookingController extends Controller
                 'start_at' => $start,
                 'end_at' => $end,
                 'attendees' => $data['attendees'],
+                'expected_attendees' => $data['expected_attendees'],
+                'booking_type' => $data['booking_type'],
                 'purpose' => $data['purpose'],
                 'title' => trim($data['title']),
                 'reason' => trim($data['reason']),
@@ -128,10 +133,13 @@ class BookingController extends Controller
             'room_id' => ['required', 'integer', Rule::exists('rooms', 'id')->where('is_active', true)],
             'start_at' => ['required', 'date', 'after:now'],
             'end_at' => ['required', 'date', 'after:start_at'],
-            'attendees' => ['required', 'integer', 'min:1', 'max:10000'],
-            'purpose' => ['required', Rule::enum(BookingPurpose::class)],
+            'booking_type' => ['required', Rule::enum(BookingType::class)],
+            'expected_attendees' => ['required', 'integer', 'min:1', 'max:10000'],
+            // The finer kind inside the type (lecture/lab/exam, meeting/study group). Defaults per type.
+            'purpose' => ['nullable', Rule::enum(BookingPurpose::class)],
             'teacher_id' => [
-                Rule::requiredIf(fn () => $request->input('purpose') === BookingPurpose::Lecture->value && $isStudent),
+                Rule::requiredIf(fn () => $isStudent && $request->input('booking_type') === BookingType::ClassSession->value
+                    && in_array($request->input('purpose'), [null, '', BookingPurpose::Lecture->value], true)),
                 'nullable', 'integer',
                 Rule::exists('users', 'id')->where('role', Role::Teacher->value),
             ],
@@ -143,6 +151,9 @@ class BookingController extends Controller
             'contact_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]{6,30}$/'],
         ], [
             'room_id.exists' => 'This room is not available for booking.',
+            'booking_type.required' => 'Choose what the booking is for.',
+            'expected_attendees.required' => 'Enter how many people you expect.',
+            'expected_attendees.min' => 'At least 1 person.',
             'start_at.after' => 'The start time must be in the future.',
             'end_at.after' => 'The end time must be after the start time.',
             'teacher_id.required' => 'Please choose the teacher whose class this is.',
@@ -155,7 +166,10 @@ class BookingController extends Controller
         $start = Carbon::parse($data['start_at'])->utc()->second(0);
         $end = Carbon::parse($data['end_at'])->utc()->second(0);
         $room = Room::findOrFail($data['room_id']);
-        $purpose = BookingPurpose::from($data['purpose']);
+        $type = BookingType::from($data['booking_type']);
+        $purpose = isset($data['purpose']) ? BookingPurpose::from($data['purpose']) : $type->purposes()[0];
+        $data['purpose'] = $purpose->value;
+        $data['attendees'] = (int) $data['expected_attendees'];
         $batch = $isStudent ? User::normalizeBatch($data['batch']) : null;
 
         // A class is always linked to a teacher: the one picked, or the teacher booking it.
@@ -178,8 +192,12 @@ class BookingController extends Controller
         if ($start->gt(now()->addDays(self::MAX_DAYS_AHEAD))) {
             $errors['start_at'] = 'You can book at most '.self::MAX_DAYS_AHEAD.' days ahead.';
         }
-        if ($data['attendees'] > $room->capacity) {
-            $errors['attendees'] = "{$room->name} seats {$room->capacity} people. Pick a bigger room or fewer people.";
+        // Best fit is enforced here too: never more expected people than seats.
+        if ($data['expected_attendees'] > $room->capacity) {
+            $errors['expected_attendees'] = "{$room->name} seats {$room->capacity} people, fewer than the {$data['expected_attendees']} you expect. Pick a bigger room.";
+        }
+        if (! in_array($purpose, $type->purposes(), true)) {
+            $errors['purpose'] = 'This kind does not match the booking type.';
         }
         if ($isStudent && in_array($purpose, self::TEACHER_ONLY, true)) {
             $errors['purpose'] = 'Only teachers can book rooms for labs and exams.';
@@ -197,37 +215,48 @@ class BookingController extends Controller
     }
 
     /**
-     * GET /bookings/right-size  (teachers)
-     * How many people actually turned up to this teacher's past sessions, so the booking form can
-     * suggest a smaller room when the usual one is mostly empty.
+     * GET /bookings/needs-report
+     * My ended meetings/events (no student attendance) that still need "how many people came?".
      */
-    public function rightSize(Request $request): JsonResponse
+    public function needsReport(Request $request): AnonymousResourceCollection
     {
-        $user = $request->user();
+        Booking::releaseNoShows();
 
-        $past = Booking::query()
-            ->where(fn ($q) => $q->where('user_id', $user->id)->orWhere('teacher_id', $user->id))
-            ->where('status', BookingStatus::Approved->value)
-            ->where('end_at', '<=', now()->utc())
-            ->whereHas('attendances')
-            ->with('room:id,capacity')
-            ->withCount('attendances')
-            ->latest('start_at')
-            ->limit(20)
-            ->get();
+        return BookingResource::collection(
+            $request->user()->bookings()->with('room')
+                ->where('booking_type', '!=', BookingType::ClassSession->value)
+                ->where('status', BookingStatus::Approved->value)
+                ->whereNull('actual_attendees')
+                ->where('end_at', '<=', now()->utc())
+                ->where('end_at', '>', now()->utc()->subDays(30))
+                ->orderByDesc('end_at')
+                ->limit(10)
+                ->get()
+        );
+    }
 
-        if ($past->isEmpty()) {
-            return response()->json(['sessions' => 0, 'avg_present' => null, 'avg_capacity' => null, 'avg_fill' => null]);
-        }
+    /**
+     * POST /bookings/{booking}/actual-attendees  {actual_attendees}
+     * The organizer reports how many people came to a meeting/event after it ended.
+     */
+    public function reportActual(Request $request, Booking $booking): BookingResource
+    {
+        abort_unless($booking->user_id === $request->user()->id, 404);
+        $data = $request->validate(['actual_attendees' => ['required', 'integer', 'min:0', 'max:10000']], [
+            'actual_attendees.required' => 'Enter how many people attended (0 if nobody came).',
+        ]);
 
-        $avgPresent = $past->avg('attendances_count');
-        $avgCapacity = $past->avg(fn (Booking $b) => $b->room?->capacity ?: 0);
+        abort_if($booking->type()->takesAttendance(), 422, 'Class attendance is counted from the QR check-ins.');
+        abort_if($booking->status !== BookingStatus::Approved, 422, 'Only bookings that took place can be reported.');
+        abort_unless($booking->end_at->isPast(), 422, 'You can report attendance once the booking has ended.');
+        abort_if($booking->actual_attendees !== null, 422, 'Attendance for this booking was already reported.');
 
-        return response()->json([
-            'sessions' => $past->count(),
-            'avg_present' => (int) ceil($avgPresent),
-            'avg_capacity' => (int) round($avgCapacity),
-            'avg_fill' => $avgCapacity > 0 ? round($avgPresent / $avgCapacity, 2) : null,
+        $booking->recordActualAttendees((int) $data['actual_attendees'], reported: true);
+
+        return (new BookingResource($booking->load('room')))->additional([
+            'message' => $booking->over_declared
+                ? "Thanks. Only {$booking->actual_attendees} of {$booking->expected_attendees} expected came, so this booking is marked as over-declared. Please book a smaller room next time."
+                : 'Thanks, attendance saved.',
         ]);
     }
 

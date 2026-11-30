@@ -45,7 +45,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:student,teacher')->group(function () {
         Route::get('teachers', [BookingController::class, 'teachers']);
         Route::get('bookings/batch-check', [BookingController::class, 'batchCheck']);
-        Route::get('bookings/right-size', [BookingController::class, 'rightSize']);
+        Route::get('bookings/needs-report', [BookingController::class, 'needsReport']);
+        Route::post('bookings/{booking}/actual-attendees', [BookingController::class, 'reportActual']);
         Route::get('waitlist', [WaitlistController::class, 'index']);
         Route::post('waitlist', [WaitlistController::class, 'store'])->middleware('throttle:20,1');
         Route::delete('waitlist/{entry}', [WaitlistController::class, 'destroy']);
@@ -56,8 +57,10 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // QR attendance (bonus).
+    // Room QR scan: students mark attendance (classes); any organizer checks the room in (meetings/events).
+    Route::post('attendance/check-in', [AttendanceController::class, 'checkIn'])->middleware(['role:student,teacher', 'throttle:20,1']);
+
     Route::middleware('role:student')->group(function () {
-        Route::post('attendance/check-in', [AttendanceController::class, 'checkIn'])->middleware('throttle:20,1');
         Route::post('attendance/check-in-code', [AttendanceController::class, 'checkInWithCode'])->middleware('throttle:10,1');
         Route::get('attendance/mine', [AttendanceController::class, 'mine']);
     });

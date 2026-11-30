@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BookingPurpose;
 use App\Enums\BookingStatus;
+use App\Enums\BookingType;
 use App\Notifications\BookingAutoCancelled;
 use App\Services\Waitlist;
 use Carbon\CarbonImmutable;
@@ -20,16 +21,79 @@ use Illuminate\Support\Str;
     'room_id', 'user_id', 'teacher_id', 'batch', 'start_at', 'end_at', 'purpose', 'title', 'reason', 'attendees',
     'course_code', 'contact_phone', 'status', 'admin_note', 'reviewed_by', 'reviewed_at',
     'cancel_reason', 'cancelled_at', 'cancelled_by', 'checked_in_at',
+    'booking_type', 'expected_attendees', 'actual_attendees', 'actual_reported_at', 'over_declared',
 ])]
 #[Hidden(['attendance_token'])]
 class Booking extends Model
 {
+    /** Fewer than this share of the expected attendees actually came → "over-declared". */
+    public const OVER_DECLARED_RATIO = 0.5;
+
     protected static function booted(): void
     {
-        // Every booking gets its own unguessable QR secret (never the booking ID).
         static::creating(function (Booking $booking) {
+            // Every booking gets its own unguessable QR secret (never the booking ID).
             $booking->attendance_token ??= self::newAttendanceToken();
+            // Older callers (seeders, waitlist) may only set purpose/attendees: derive the rest.
+            $type = BookingType::tryFrom((string) ($booking->booking_type instanceof BookingType ? $booking->booking_type->value : $booking->booking_type));
+            $purpose = $booking->purpose instanceof BookingPurpose ? $booking->purpose : BookingPurpose::tryFrom((string) $booking->purpose);
+            if (! $type || ($purpose && ! in_array($purpose, $type->purposes(), true))) {
+                $booking->booking_type = BookingType::fromPurpose($purpose)->value;
+            }
+            $booking->expected_attendees ??= $booking->attendees;
+            $booking->attendees ??= $booking->expected_attendees;
         });
+    }
+
+    public function type(): BookingType
+    {
+        return $this->booking_type instanceof BookingType ? $this->booking_type : BookingType::from($this->booking_type ?? 'other');
+    }
+
+    /**
+     * Store how many people came and flag the booking as over-declared when it is below
+     * OVER_DECLARED_RATIO of what was expected. Over-declared bookings lower the booker's reliability.
+     */
+    public function recordActualAttendees(int $actual, bool $reported = false): void
+    {
+        $expected = (int) ($this->expected_attendees ?: $this->attendees);
+        $this->forceFill([
+            'actual_attendees' => $actual,
+            'actual_reported_at' => $reported ? now() : $this->actual_reported_at,
+            'over_declared' => $expected > 0 && $actual < $expected * self::OVER_DECLARED_RATIO,
+        ])->save();
+    }
+
+    /**
+     * Ended classes: the actual number is the attendance count. Runs lazily with releaseNoShows().
+     *
+     * @return int number of classes finalised
+     */
+    public static function finalizeEndedClasses(): int
+    {
+        $ended = static::query()
+            ->where('booking_type', BookingType::ClassSession->value)
+            ->where('status', BookingStatus::Approved->value)
+            ->whereNull('actual_attendees')
+            ->where('end_at', '<=', now()->utc())
+            ->withCount('attendances')
+            ->limit(200)
+            ->get();
+
+        foreach ($ended as $booking) {
+            $booking->recordActualAttendees($booking->attendances_count);
+        }
+
+        return $ended->count();
+    }
+
+    /** Meetings/events that ended and still need "how many people came?" from the organizer. */
+    public function needsAttendanceReport(): bool
+    {
+        return ! $this->type()->takesAttendance()
+            && $this->status === BookingStatus::Approved
+            && $this->actual_attendees === null
+            && $this->end_at->isPast();
     }
 
     public static function newAttendanceToken(): string
@@ -103,6 +167,9 @@ class Booking extends Model
             }
         }
 
+        // Same lazy maintenance pass: ended classes get their actual attendance count.
+        self::finalizeEndedClasses();
+
         return $count;
     }
 
@@ -173,6 +240,10 @@ class Booking extends Model
             'reviewed_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'checked_in_at' => 'datetime',
+            'actual_reported_at' => 'datetime',
+            'expected_attendees' => 'integer',
+            'actual_attendees' => 'integer',
+            'over_declared' => 'boolean',
             'status' => BookingStatus::class,
             'purpose' => BookingPurpose::class,
             'attendees' => 'integer',

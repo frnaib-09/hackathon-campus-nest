@@ -38,21 +38,24 @@ const QrScanner = dynamic(() => import("@/components/dashboard/QrScanner"), { ss
 
 export default function AttendancePage() {
   const { user } = useAuth();
+  const params = useSearchParams();
+  // Teachers who booked a meeting/event check the room in by scanning its door QR (?scan=1).
+  const scan = user.role === "student" || params.get("scan") === "1";
   return (
     <RoleGate roles={["student", "teacher"]}>
-      {user.role === "student" ? <StudentCheckIn /> : <TeacherAttendance />}
+      {scan ? <StudentCheckIn organizer={user.role !== "student"} /> : <TeacherAttendance />}
     </RoleGate>
   );
 }
 
 /* ───────────── student ───────────── */
 
-function StudentCheckIn() {
+function StudentCheckIn({ organizer = false }) {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [result, setResult] = useState(null); // { tone, text }
   const [busy, setBusy] = useState(false);
-  const history = useLoad("/attendance/mine");
+  const history = useLoad(organizer ? null : "/attendance/mine");
 
   async function checkIn(raw) {
     const digits = String(raw).replace(/\s+/g, "");
@@ -82,13 +85,17 @@ function StudentCheckIn() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Check in to class"
-        text="Scan the QR code your teacher shows when class starts. It only works for the first few minutes, on your own phone, inside the room."
+        title={organizer ? "Check in your meeting or event" : "Check in"}
+        text={
+          organizer
+            ? "Scan the QR code on the room door within the first minutes of your booking. That confirms the room is in use, so it isn't released as a no-show."
+            : "Class: scan the QR code your teacher shows when class starts. Your own meeting or event: scan the QR on the room door to check the room in. It only works for the first few minutes, on your own phone, inside the room."
+        }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr]">
+      <div className={`grid gap-6 ${organizer ? "max-w-xl" : "lg:grid-cols-[1fr_1.1fr]"}`}>
         <Card>
-          <CardTitle>Scan the class QR</CardTitle>
+          <CardTitle>Scan the QR code</CardTitle>
           {result && (
             <Alert tone={result.tone} className="mb-4">
               {result.text}
@@ -149,6 +156,7 @@ function StudentCheckIn() {
           </p>
         </Card>
 
+        {!organizer && (
         <Card>
           <CardTitle>My check-ins</CardTitle>
           {history.loading && !history.data ? (
@@ -176,6 +184,7 @@ function StudentCheckIn() {
             </ul>
           )}
         </Card>
+        )}
       </div>
     </div>
   );
@@ -187,7 +196,7 @@ function TeacherAttendance() {
   const params = useSearchParams();
   const router = useRouter();
   const selected = Number(params.get("booking")) || null;
-  const sessions = useLoad("/bookings", { status: "approved", scope: "teaching" });
+  const sessions = useLoad("/bookings", { status: "approved", scope: "teaching", type: "class" });
   const list = sessions.data?.data ?? [];
   const now = useNow();
   const live = list.filter((b) => new Date(b.start_at) - 15 * 60000 <= now && new Date(b.end_at) > now);
@@ -202,8 +211,12 @@ function TeacherAttendance() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance"
-        text={`Open a session to show its QR code. Each class has its own code, valid only for the first minutes of the class. If nobody checks in (and you don't start the session) within ${NO_SHOW_MINUTES} minutes, the booking is cancelled and the room goes to the waitlist.`}
-      />
+        text={`Open a class to show its QR code. Each class has its own code, valid only for the first minutes of the class. If nobody checks in (and you don't start the session) within ${NO_SHOW_MINUTES} minutes, the booking is cancelled and the room goes to the waitlist.`}
+      >
+        <Button variant="outline" icon="qr" href="/dashboard/attendance?scan=1">
+          Check in a meeting
+        </Button>
+      </PageHeader>
       {sessions.error && <Alert>{sessions.error}</Alert>}
       {sessions.loading && !sessions.data ? (
         <Spinner />

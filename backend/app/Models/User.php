@@ -61,6 +61,30 @@ class User extends Authenticatable
         $this->forceFill(['device_id' => null, 'device_bound_at' => null])->save();
     }
 
+    /** Points lost per no-show (auto-cancelled booking) and per over-declared booking. */
+    public const RELIABILITY_NO_SHOW_PENALTY = 15;
+
+    public const RELIABILITY_OVER_DECLARED_PENALTY = 10;
+
+    /**
+     * Reliability score 0–100 for the person who made bookings: starts at 100 and drops for every
+     * booking they never showed up to and every booking where far fewer people came than declared.
+     */
+    public static function reliabilityScore(int $noShows, int $overDeclared): int
+    {
+        return max(0, 100 - $noShows * self::RELIABILITY_NO_SHOW_PENALTY - $overDeclared * self::RELIABILITY_OVER_DECLARED_PENALTY);
+    }
+
+    /** Adds no_shows_count and over_declared_count to a user query (for reliability). */
+    public function scopeWithReliabilityCounts($query): void
+    {
+        $query->withCount([
+            'bookings as no_shows_count' => fn ($q) => $q->where('status', 'cancelled')->whereNull('cancelled_by')
+                ->where('cancel_reason', 'like', Booking::NO_SHOW_PREFIX.'%'),
+            'bookings as over_declared_count' => fn ($q) => $q->where('over_declared', true),
+        ]);
+    }
+
     public function waitlistEntries(): HasMany
     {
         return $this->hasMany(WaitlistEntry::class);

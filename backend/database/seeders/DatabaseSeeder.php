@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
             UserSeeder::class,
             RoomSeeder::class,
             BookingSeeder::class,
+            BookingTypeSeeder::class,
         ]);
 
         // A class in DEMO-101 starting now, so the QR flow can be tried immediately.

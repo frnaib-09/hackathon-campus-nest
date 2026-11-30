@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RoleGate } from "@/components/dashboard/DashboardShell";
+import { Reliability } from "@/components/dashboard/ImpactPanel";
 import { Alert, Button, Card, Empty, PageHeader, Spinner, Tabs, inputClass } from "@/components/dashboard/ui";
 import { api, readApiError } from "@/lib/api";
 import { fmtDate } from "@/lib/time";
@@ -65,7 +66,7 @@ function Users() {
         <Empty icon="users" title="No users found" />
       ) : (
         <Card className="overflow-x-auto p-0 sm:p-0">
-          <table className="w-full min-w-[46rem] text-left text-sm">
+          <table className="w-full min-w-[54rem] text-left text-sm">
             <thead className="border-b border-navy-100 bg-navy-50/60 text-xs font-bold tracking-wide text-navy-500 uppercase">
               <tr>
                 <th className="px-5 py-3">Name</th>
@@ -74,6 +75,7 @@ function Users() {
                 <th className="px-5 py-3">Department</th>
                 <th className="px-5 py-3 text-right">Bookings</th>
                 <th className="px-5 py-3">Joined</th>
+                <th className="px-5 py-3">Reliability</th>
                 <th className="px-5 py-3">Device</th>
               </tr>
             </thead>
@@ -89,6 +91,20 @@ function Users() {
                   <td className="px-5 py-3 text-navy-600">{u.department || "–"}</td>
                   <td className="px-5 py-3 text-right font-semibold text-navy-900 tabular-nums">{u.bookings_count}</td>
                   <td className="px-5 py-3 text-navy-500">{fmtDate(u.created_at)}</td>
+                  <td className="px-5 py-3">
+                    {u.role === "admin" ? (
+                      <span className="text-navy-400">–</span>
+                    ) : (
+                      <div className="flex flex-col items-start gap-1">
+                        <Reliability score={u.reliability ?? 100} />
+                        {(u.over_declared > 0 || u.no_shows > 0) && (
+                          <span className="text-xs text-navy-500">
+                            {u.over_declared} over-declared · {u.no_shows} no-show{u.no_shows === 1 ? "" : "s"}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-5 py-3">
                     {u.role !== "student" ? (
                       <span className="text-navy-400">–</span>

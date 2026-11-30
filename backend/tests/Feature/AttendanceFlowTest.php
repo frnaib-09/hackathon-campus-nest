@@ -198,7 +198,7 @@ class AttendanceFlowTest extends TestCase
         // The room is taken, so booking it is refused and the waitlist is offered.
         Sanctum::actingAs($waiting);
         $form = ['room_id' => $this->room->id, 'start_at' => '2026-12-01T06:05:00Z', 'end_at' => '2026-12-01T07:00:00Z',
-            'attendees' => 5, 'purpose' => 'study_group', 'title' => 'Project meeting', 'reason' => 'We need a room for our project.',
+            'expected_attendees' => 5, 'booking_type' => 'meeting', 'purpose' => 'study_group', 'title' => 'Project meeting', 'reason' => 'We need a room for our project.',
             'university_id' => '2024003', 'batch' => 'CSE-52'];
         $this->postJson('/api/bookings', $form)->assertStatus(409)->assertJsonPath('waitlist', true);
         $this->postJson('/api/waitlist', $form)->assertCreated();
@@ -238,21 +238,7 @@ class AttendanceFlowTest extends TestCase
     {
         Sanctum::actingAs($this->student('2024003'));
         $this->postJson('/api/waitlist', ['room_id' => $this->room->id, 'start_at' => '2026-12-01T08:00:00Z', 'end_at' => '2026-12-01T09:00:00Z',
-            'attendees' => 5, 'purpose' => 'study_group', 'title' => 'Project meeting', 'reason' => 'We need a room for our project.',
+            'expected_attendees' => 5, 'booking_type' => 'meeting', 'purpose' => 'study_group', 'title' => 'Project meeting', 'reason' => 'We need a room for our project.',
             'university_id' => '2024003', 'batch' => 'CSE-52'])->assertUnprocessable();
-    }
-
-    public function test_right_size_reports_average_attendance(): void
-    {
-        $past = $this->classAt('2026-11-30 06:00:00', '2026-11-30 07:00:00');
-        foreach (['2024001', '2024002'] as $id) {
-            Attendance::create(['booking_id' => $past->id, 'user_id' => $this->student($id)->id, 'method' => 'qr', 'checked_in_at' => now()]);
-        }
-
-        Sanctum::actingAs($this->teacher);
-        $this->getJson('/api/bookings/right-size')->assertOk()
-            ->assertJsonPath('sessions', 1)
-            ->assertJsonPath('avg_present', 2)
-            ->assertJsonPath('avg_capacity', 60);
     }
 }

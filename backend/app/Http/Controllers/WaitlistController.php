@@ -50,10 +50,12 @@ class WaitlistController extends Controller
             'end_at' => $end,
             'status' => WaitlistEntry::WAITING,
             'details' => [
+                'booking_type' => $data['booking_type'],
                 'purpose' => $data['purpose'],
                 'title' => trim($data['title']),
                 'reason' => trim($data['reason']),
-                'attendees' => (int) $data['attendees'],
+                'attendees' => (int) $data['expected_attendees'],
+                'expected_attendees' => (int) $data['expected_attendees'],
                 'teacher_id' => $teacherId,
                 'batch' => $batch,
                 'course_code' => $data['course_code'] ?? null,
