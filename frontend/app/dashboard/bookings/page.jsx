@@ -1,0 +1,354 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useAuth } from "@/components/auth/AuthProvider";
+import BookingRow from "@/components/dashboard/BookingRow";
+import { Alert, Button, Empty, Field, Modal, PageHeader, Spinner, StatusBadge, Tabs, inputClass } from "@/components/dashboard/ui";
+import { api, readApiError } from "@/lib/api";
+import { PURPOSE_LABEL } from "@/lib/rooms";
+import { fmtDateTime, fmtDuration, fmtRange } from "@/lib/time";
+import { useLoad } from "@/lib/useLoad";
+
+export default function BookingsPage() {
+  const { user } = useAuth();
+  return user.role === "admin" ? <AdminBookings /> : <MyBookings />;
+}
+
+/* ───────────── student / teacher ───────────── */
+
+const MY_TABS = [
+  { value: "upcoming", label: "Upcoming", params: { when: "upcoming" } },
+  { value: "pending", label: "Pending", params: { status: "pending" } },
+  { value: "past", label: "Past", params: { when: "past" } },
+  { value: "all", label: "All", params: {} },
+];
+
+function MyBookings() {
+  const [tab, setTab] = useState("upcoming");
+  const [detail, setDetail] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const [flash, setFlash] = useState(null);
+  const { data, error, loading, reload } = useLoad("/bookings", MY_TABS.find((t) => t.value === tab).params);
+  const items = data?.data ?? [];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="My bookings" text="Every room request you've made. You can cancel a booking any time before it ends.">
+        <Button href="/dashboard/book" icon="plus">
+          Book a room
+        </Button>
+      </PageHeader>
+      <Tabs value={tab} onChange={setTab} options={MY_TABS} />
+      {flash && <Alert tone="success">{flash}</Alert>}
+      {error && <Alert>{error}</Alert>}
+      {loading && !data ? (
+        <Spinner />
+      ) : items.length === 0 ? (
+        <Empty title="No bookings here" text="Bookings you make will show up in this list.">
+          <Button href="/dashboard/book" icon="plus">
+            Book a room
+          </Button>
+        </Empty>
+      ) : (
+        <div className="space-y-3">
+          {items.map((b) => (
+            <BookingRow key={b.id} booking={b}>
+              <Button variant="ghost" onClick={() => setDetail(b)}>
+                Details
+              </Button>
+              {b.can_cancel && (
+                <Button variant="danger" onClick={() => setCancelling(b)}>
+                  Cancel
+                </Button>
+              )}
+            </BookingRow>
+          ))}
+        </div>
+      )}
+
+      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title="Booking details" wide>
+        {detail && <BookingDetail booking={detail} />}
+      </Modal>
+      <ActionModal
+        key={`cancel-${cancelling?.id}`}
+        booking={cancelling}
+        onClose={() => setCancelling(null)}
+        title="Cancel this booking?"
+        url={(b) => `/bookings/${b.id}/cancel`}
+        field="reason"
+        label="Reason"
+        optional
+        confirm="Cancel booking"
+        variant="danger"
+        onDone={(msg) => {
+          setFlash(msg);
+          reload();
+        }}
+      />
+    </div>
+  );
+}
+
+/* ───────────── admin ───────────── */
+
+const ADMIN_TABS = [
+  { value: "pending", label: "Pending", params: { status: "pending", when: "upcoming" } },
+  { value: "approved", label: "Approved", params: { status: "approved" } },
+  { value: "rejected", label: "Rejected", params: { status: "rejected" } },
+  { value: "cancelled", label: "Cancelled", params: { status: "cancelled" } },
+  { value: "all", label: "All", params: {} },
+];
+
+function AdminBookings() {
+  const params = useSearchParams();
+  const [tab, setTab] = useState("pending");
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [action, setAction] = useState(null); // { type, booking }
+  const [picked, setPicked] = useState(null);
+  const [focusDone, setFocusDone] = useState(false);
+  const [flash, setFlash] = useState(null);
+  const [page, setPage] = useState(1);
+
+  const { data, error, loading, reload } = useLoad("/admin/bookings", {
+    ...ADMIN_TABS.find((t) => t.value === tab).params,
+    q: search || undefined,
+    page,
+  });
+  const items = data?.data ?? [];
+  const meta = data?.meta;
+
+  // The booking linked from the overview (?focus=id) opens once, until it's closed.
+  const focus = Number(params.get("focus"));
+  const detail = picked ?? (!focusDone && focus ? items.find((x) => x.id === focus) ?? null : null);
+  const setDetail = (b) => {
+    setPicked(b);
+    if (!b) setFocusDone(true);
+  };
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(q.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const done = (msg) => {
+    setFlash(msg);
+    setDetail(null);
+    reload();
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Booking requests"
+        text="Approve or reject requests. Overlapping requests are blocked automatically, so an approved booking never double-books a room."
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          value={tab}
+          onChange={(v) => {
+            setTab(v);
+            setPage(1);
+          }}
+          options={ADMIN_TABS}
+        />
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search title, person, ID or room…"
+          className={`${inputClass} max-w-xs`}
+          aria-label="Search bookings"
+        />
+      </div>
+      {flash && <Alert tone="success">{flash}</Alert>}
+      {error && <Alert>{error}</Alert>}
+
+      {loading && !data ? (
+        <Spinner />
+      ) : items.length === 0 ? (
+        <Empty icon="check" title={tab === "pending" ? "No requests waiting" : "Nothing here"} text="Try another tab or search." />
+      ) : (
+        <div className="space-y-3">
+          {items.map((b) => (
+            <BookingRow key={b.id} booking={b} showUser>
+              <Button variant="ghost" onClick={() => setDetail(b)}>
+                Details
+              </Button>
+              {b.status === "pending" && !b.has_ended && (
+                <>
+                  <Button variant="success" icon="check" onClick={() => setAction({ type: "approve", booking: b })}>
+                    Approve
+                  </Button>
+                  <Button variant="danger" icon="x" onClick={() => setAction({ type: "reject", booking: b })}>
+                    Reject
+                  </Button>
+                </>
+              )}
+              {b.status === "approved" && b.can_cancel && (
+                <Button variant="danger" onClick={() => setAction({ type: "cancel", booking: b })}>
+                  Cancel
+                </Button>
+              )}
+            </BookingRow>
+          ))}
+        </div>
+      )}
+
+      {meta && meta.last_page > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <span className="text-navy-500 tabular-nums">
+            Page {meta.current_page} of {meta.last_page}
+          </span>
+          <Button variant="outline" disabled={page >= meta.last_page} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
+
+      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title="Booking details" wide>
+        {detail && (
+          <>
+            <BookingDetail booking={detail} showUser />
+            {detail.status === "pending" && !detail.has_ended && (
+              <div className="mt-6 flex justify-end gap-2">
+                <Button variant="danger" icon="x" onClick={() => setAction({ type: "reject", booking: detail })}>
+                  Reject
+                </Button>
+                <Button variant="success" icon="check" onClick={() => setAction({ type: "approve", booking: detail })}>
+                  Approve
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <ActionModal
+        key={`approve-${action?.type === "approve" ? action.booking.id : ""}`}
+        booking={action?.type === "approve" ? action.booking : null}
+        onClose={() => setAction(null)}
+        title="Approve this booking?"
+        url={(b) => `/admin/bookings/${b.id}/approve`}
+        field="note"
+        label="Note to the requester"
+        optional
+        confirm="Approve"
+        variant="success"
+        onDone={done}
+      />
+      <ActionModal
+        key={`reject-${action?.type === "reject" ? action.booking.id : ""}`}
+        booking={action?.type === "reject" ? action.booking : null}
+        onClose={() => setAction(null)}
+        title="Reject this booking?"
+        url={(b) => `/admin/bookings/${b.id}/reject`}
+        field="note"
+        label="Reason (sent to the requester)"
+        confirm="Reject"
+        variant="danger"
+        onDone={done}
+      />
+      <ActionModal
+        key={`cancel-${action?.type === "cancel" ? action.booking.id : ""}`}
+        booking={action?.type === "cancel" ? action.booking : null}
+        onClose={() => setAction(null)}
+        title="Cancel an approved booking?"
+        url={(b) => `/admin/bookings/${b.id}/cancel`}
+        field="reason"
+        label="Reason (sent to the requester)"
+        confirm="Cancel booking"
+        variant="danger"
+        onDone={done}
+      />
+    </div>
+  );
+}
+
+/* ───────────── shared ───────────── */
+
+function BookingDetail({ booking: b, showUser }) {
+  const rows = [
+    ["Status", <StatusBadge key="s" booking={b} />],
+    ["Room", b.room ? `${b.room.name} (${b.room.code}) · ${b.room.building}, floor ${b.room.floor} · ${b.room.capacity} seats` : "–"],
+    ["When", `${fmtRange(b.start_at, b.end_at)} (${fmtDuration(b.start_at, b.end_at)})`],
+    showUser && b.user && ["Requested by", `${b.user.name} · ${b.user.role} · ${b.user.university_id} · ${b.user.email}`],
+    ["Purpose", PURPOSE_LABEL[b.purpose]],
+    ["Title", b.title],
+    ["Reason", b.reason],
+    ["People", b.attendees],
+    b.course_code && ["Course", b.course_code],
+    b.contact_phone && ["Phone", b.contact_phone],
+    ["Requested", fmtDateTime(b.created_at)],
+    b.reviewed_at && ["Reviewed", `${fmtDateTime(b.reviewed_at)}${b.reviewed_by ? ` by ${b.reviewed_by}` : ""}`],
+    b.admin_note && ["Admin note", b.admin_note],
+    b.cancel_reason && ["Cancel reason", b.cancel_reason],
+  ].filter(Boolean);
+
+  return (
+    <dl className="divide-y divide-navy-100 text-sm">
+      {rows.map(([k, v]) => (
+        <div key={k} className="grid gap-1 py-2.5 sm:grid-cols-[9rem_1fr]">
+          <dt className="font-semibold text-navy-500">{k}</dt>
+          <dd className="whitespace-pre-line text-navy-900">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ActionModal({ booking, onClose, title, url, field, label, optional, confirm, variant, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [value, setValue] = useState("");
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const { data } = await api.post(url(booking), { [field]: value.trim() || undefined });
+      onDone(data.message);
+      onClose();
+    } catch (err) {
+      const { message, fields } = readApiError(err);
+      setError(fields[field] || message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open={Boolean(booking)} onClose={onClose} title={title}>
+      {booking && (
+        <form onSubmit={submit} className="space-y-4">
+          <div className="rounded-xl bg-navy-50 p-3 text-sm">
+            <p className="font-semibold text-navy-900">{booking.title}</p>
+            <p className="text-navy-600">
+              {booking.room?.name} · {fmtRange(booking.start_at, booking.end_at)}
+            </p>
+          </div>
+          {error && <Alert>{error}</Alert>}
+          <Field label={label} optional={optional}>
+            <textarea rows={3} maxLength={500} className={inputClass} value={value} onChange={(e) => setValue(e.target.value)} required={!optional} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>
+              Back
+            </Button>
+            <Button type="submit" variant={variant} busy={busy}>
+              {confirm}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}

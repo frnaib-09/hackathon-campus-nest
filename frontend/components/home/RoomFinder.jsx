@@ -1,31 +1,24 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { browser } from "react-dom";
+import Link from "next/link";
 import Icon from "../Icon";
-import { BUILDINGS, FEATURES, ROOMS, TIME_SLOTS } from "@/lib/rooms";
-
-const CAPACITIES = [
-  { value: 0, label: "Any size" },
-  { value: 10, label: "10+ people" },
-  { value: 30, label: "30+ people" },
-  { value: 60, label: "60+ people" },
-  { value: 100, label: "100+ people" },
-];
-
-const FEATURE_LABEL = Object.fromEntries(FEATURES.map((f) => [f.id, f.label]));
+import { useAuth } from "../auth/AuthProvider";
+import { FEATURES, FEATURE_LABEL } from "@/lib/rooms";
+import { combine, fmtDuration, nextQuarter, toDateInput, toTimeInput } from "@/lib/time";
+import { useLoad } from "@/lib/useLoad";
 
 const fieldClass =
   "mt-1.5 w-full rounded-xl border border-navy-200 bg-white px-3.5 py-3 text-[15px] font-medium text-navy-900 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15";
 
 // FLIP: when the result list re-sorts or re-filters, cards slide from their old spot to the new one
-// instead of jumping. Uses offsetLeft/Top (not affected by hover transforms) and the Web Animations API,
-// so no inline styles are left behind.
+// instead of jumping. Uses offsetLeft/Top (not affected by hover transforms) and the Web Animations API.
 function useFlip(deps) {
   const nodes = useRef(new Map());
   const last = useRef(new Map());
 
   useEffect(() => {
-    // Layout changes on resize aren't renders; forget old positions so we don't animate a stale delta.
     const reset = () => last.current.clear();
     window.addEventListener("resize", reset);
     return () => window.removeEventListener("resize", reset);
@@ -58,59 +51,77 @@ function useFlip(deps) {
   };
 }
 
+/** Live room search on the home page. Reads real rooms and bookings from the API. */
 export default function RoomFinder() {
-  const [slot, setSlot] = useState(TIME_SLOTS[1].id);
-  const [building, setBuilding] = useState("all");
-  const [minCapacity, setMinCapacity] = useState(0);
-  const [needs, setNeeds] = useState([]);
-  // Demo only: reservations live in memory until the backend exists.
-  const [reserved, setReserved] = useState({});
+  const { user } = useAuth();
+  // Default date/time come from the viewer's clock and time zone, so this renders only in the browser.
+  use(browser("Default times use the viewer's local clock."));
+  const [form, setForm] = useState(() => {
+    const s = nextQuarter(30);
+    return {
+      date: toDateInput(s),
+      start: toTimeInput(s),
+      end: toTimeInput(new Date(s.getTime() + 3600000)),
+      people: "",
+      building: "",
+      features: [],
+    };
+  });
 
+  const start = form && combine(form.date, form.start);
+  const end = form && combine(form.date, form.end);
+  const validTime = start && end && end > start;
+  const people = Number(form?.people) || 0;
+
+  const { data, error, loading } = useLoad("/rooms", {
+    min_capacity: people || undefined,
+    building: form.building || undefined,
+    features: form.features.length ? form.features : undefined,
+    start: validTime ? start.toISOString() : undefined,
+    end: validTime ? end.toISOString() : undefined,
+  });
+
+  const rooms = data?.data ?? [];
+  const freeCount = rooms.filter((r) => r.available).length;
+  const flipRef = useFlip([rooms.map((r) => r.id).join(",")]);
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const toggleNeed = (id) =>
-    setNeeds((prev) => (prev.includes(id) ? prev.filter((n) => n !== id) : [...prev, id]));
+    setForm((f) => ({ ...f, features: f.features.includes(id) ? f.features.filter((n) => n !== id) : [...f.features, id] }));
 
-  const key = (room) => `${room.id}-${slot}`;
-  const isMine = (room) => Boolean(reserved[key(room)]);
-  const isFree = (room) => !room.booked.includes(slot) && !isMine(room);
-  const rank = (room) => (isMine(room) ? 2 : isFree(room) ? 1 : 0);
-
-  const results = ROOMS.filter(
-    (r) =>
-      (building === "all" || r.building === building) &&
-      r.capacity >= minCapacity &&
-      needs.every((n) => r.features.includes(n)),
-  ).sort((a, b) => rank(b) - rank(a));
-
-  const freeCount = results.filter(isFree).length;
-  const flipRef = useFlip([results.map((r) => r.id).join(","), reserved]);
+  const bookHref = (room) => {
+    const q = new URLSearchParams({ room: room.id, date: form.date, start: form.start, end: form.end, ...(people ? { people } : {}) });
+    const target = `/dashboard/book?${q}`;
+    return user ? target : `/student/login?next=${encodeURIComponent(target)}`;
+  };
 
   return (
     <div>
       {/* filter bar */}
       <div className="rounded-2xl border border-navy-100 bg-white p-5 shadow-[0_20px_60px_-25px_rgb(0_32_72/0.3)] sm:p-6">
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <label className="text-sm font-semibold text-navy-700">
-            <span className="flex items-center gap-1.5"><Icon name="clock" className="h-4 w-4 text-brand-500" /> Time today</span>
-            <select className={fieldClass} value={slot} onChange={(e) => setSlot(e.target.value)}>
-              {TIME_SLOTS.map((s) => (
-                <option key={s.id} value={s.id}>{s.label}</option>
-              ))}
-            </select>
+            <span className="flex items-center gap-1.5"><Icon name="calendar" className="h-4 w-4 text-brand-500" /> Date</span>
+            <input type="date" className={fieldClass} value={form.date} min={toDateInput(new Date())} onChange={set("date")} />
+          </label>
+          <label className="text-sm font-semibold text-navy-700">
+            <span className="flex items-center gap-1.5"><Icon name="clock" className="h-4 w-4 text-brand-500" /> From</span>
+            <input type="time" className={fieldClass} value={form.start} step={300} onChange={set("start")} />
+          </label>
+          <label className="text-sm font-semibold text-navy-700">
+            <span className="flex items-center gap-1.5"><Icon name="clock" className="h-4 w-4 text-brand-500" /> To</span>
+            <input type="time" className={fieldClass} value={form.end} step={300} onChange={set("end")} />
+          </label>
+          <label className="text-sm font-semibold text-navy-700">
+            <span className="flex items-center gap-1.5"><Icon name="users" className="h-4 w-4 text-brand-500" /> People</span>
+            <input type="number" min={1} inputMode="numeric" placeholder="Any size" className={fieldClass} value={form.people} onChange={set("people")} />
           </label>
           <label className="text-sm font-semibold text-navy-700">
             <span className="flex items-center gap-1.5"><Icon name="pin" className="h-4 w-4 text-brand-500" /> Building</span>
-            <select className={fieldClass} value={building} onChange={(e) => setBuilding(e.target.value)}>
-              <option value="all">All buildings</option>
-              {BUILDINGS.map((b) => (
+            <select className={fieldClass} value={form.building} onChange={set("building")}>
+              <option value="">All buildings</option>
+              {(data?.meta?.buildings ?? []).map((b) => (
                 <option key={b} value={b}>{b}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm font-semibold text-navy-700">
-            <span className="flex items-center gap-1.5"><Icon name="users" className="h-4 w-4 text-brand-500" /> Group size</span>
-            <select className={fieldClass} value={minCapacity} onChange={(e) => setMinCapacity(Number(e.target.value))}>
-              {CAPACITIES.map((c) => (
-                <option key={c.value} value={c.value}>{c.label}</option>
               ))}
             </select>
           </label>
@@ -119,7 +130,7 @@ export default function RoomFinder() {
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <span className="mr-1 text-sm font-semibold text-navy-700">I need:</span>
           {FEATURES.map((f) => {
-            const active = needs.includes(f.id);
+            const active = form.features.includes(f.id);
             return (
               <button
                 key={f.id}
@@ -127,9 +138,7 @@ export default function RoomFinder() {
                 aria-pressed={active}
                 onClick={() => toggleNeed(f.id)}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
-                  active
-                    ? "border-navy-900 bg-navy-900 text-white"
-                    : "border-navy-200 bg-white text-navy-700 hover:border-navy-400"
+                  active ? "border-navy-900 bg-navy-900 text-white" : "border-navy-200 bg-white text-navy-700 hover:border-navy-400"
                 }`}
               >
                 {active && <Icon name="check" className="h-3.5 w-3.5" />}
@@ -141,46 +150,53 @@ export default function RoomFinder() {
       </div>
 
       {/* results */}
-      <div className="mt-8 flex items-center justify-between">
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-2">
         <p className="text-navy-600" aria-live="polite">
-          <span className="text-lg font-bold text-navy-900">{freeCount}</span> of {results.length} rooms free
+          {validTime ? (
+            <>
+              <span className="text-lg font-bold text-navy-900">{freeCount}</span> of {rooms.length} rooms free
+              {people > 0 && <> for {people} people</>} · {fmtDuration(start, end)}
+            </>
+          ) : (
+            <span className="text-brand-700">Pick an end time after the start time to check availability.</span>
+          )}
         </p>
-        <p className="text-xs text-navy-400">Sample data · bookings aren&apos;t saved yet</p>
+        <p className="flex items-center gap-1.5 text-xs text-navy-400">
+          {loading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-navy-200 border-t-brand-500" />}
+          Live availability
+        </p>
       </div>
 
-      {results.length === 0 ? (
+      {error ? (
+        <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-center text-red-700">{error}</div>
+      ) : data && rooms.length === 0 ? (
         <div className="mt-4 animate-enter rounded-2xl border-2 border-dashed border-navy-200 p-10 text-center text-navy-500">
-          No rooms match those filters. Try removing a requirement.
+          No rooms match {people ? `${people} people with ` : ""}those filters. Try removing a requirement.
         </div>
       ) : (
         <ul className="relative mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {results.map((room) => {
-            const free = isFree(room);
-            const mine = isMine(room);
+          {rooms.map((room) => {
+            const free = room.available !== false;
             return (
               <li
                 key={room.id}
                 ref={flipRef(room.id)}
                 className={`flex animate-enter flex-col rounded-2xl border bg-white p-5 transition-all duration-300 ${
-                  mine
-                    ? "border-brand-500 ring-4 ring-brand-500/15"
-                    : free
-                      ? "border-navy-100 hover:-translate-y-1 hover:border-navy-200 hover:shadow-[0_16px_40px_-16px_rgb(0_32_72/0.3)]"
-                      : "border-navy-100 bg-navy-50/60"
+                  free
+                    ? "border-navy-100 hover:-translate-y-1 hover:border-navy-200 hover:shadow-[0_16px_40px_-16px_rgb(0_32_72/0.3)]"
+                    : "border-navy-100 bg-navy-50/60"
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className={`text-lg font-bold transition-colors duration-300 ${free || mine ? "text-navy-900" : "text-navy-400"}`}>{room.name}</p>
+                    <p className={`text-lg font-bold ${free ? "text-navy-900" : "text-navy-400"}`}>{room.name}</p>
                     <p className="text-sm text-navy-500">{room.type}</p>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors duration-300 ${
-                      mine ? "bg-brand-100 text-brand-700" : free ? "bg-emerald-50 text-emerald-700" : "bg-navy-100 text-navy-500"
-                    }`}
-                  >
-                    {mine ? "Yours" : free ? "Free" : "Booked"}
-                  </span>
+                  {validTime && (
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${free ? "bg-emerald-50 text-emerald-700" : "bg-navy-100 text-navy-500"}`}>
+                      {free ? "Free" : "Booked"}
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-4 space-y-1.5 text-sm text-navy-600">
@@ -191,32 +207,24 @@ export default function RoomFinder() {
                 <div className="mt-4 flex flex-wrap gap-1.5">
                   {room.features.map((f) => (
                     <span key={f} className="rounded-md bg-navy-50 px-2 py-0.5 text-xs font-medium text-navy-600">
-                      {FEATURE_LABEL[f]}
+                      {FEATURE_LABEL[f] ?? f}
                     </span>
                   ))}
                 </div>
 
                 <div className="mt-auto pt-5">
-                  {mine ? (
-                    <button
-                      type="button"
-                      onClick={() => setReserved((r) => ({ ...r, [key(room)]: false }))}
-                      className="w-full animate-enter rounded-xl border border-brand-300 py-2.5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50"
-                    >
-                      Cancel booking
-                    </button>
-                  ) : free ? (
-                    <button
-                      type="button"
-                      onClick={() => setReserved((r) => ({ ...r, [key(room)]: true }))}
-                      className="w-full animate-enter rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600"
-                    >
-                      Book this room
-                    </button>
-                  ) : (
+                  {!validTime || !free ? (
                     <p className="rounded-xl bg-navy-100/70 py-2.5 text-center text-sm font-medium text-navy-500">
-                      Not available at this time
+                      {validTime ? "Not available at this time" : "Choose a time"}
                     </p>
+                  ) : user?.role === "admin" ? (
+                    <Link href="/dashboard/rooms" className="block w-full rounded-xl border border-navy-200 py-2.5 text-center text-sm font-semibold text-navy-700 transition hover:border-navy-400">
+                      Manage room
+                    </Link>
+                  ) : (
+                    <Link href={bookHref(room)} className="block w-full rounded-xl bg-brand-500 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-brand-600">
+                      {user ? "Book this room" : "Sign in to book"}
+                    </Link>
                   )}
                 </div>
               </li>

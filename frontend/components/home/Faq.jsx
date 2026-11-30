@@ -12,11 +12,11 @@ const FAQS = [
   },
   {
     q: "Can students book lecture halls?",
-    a: "Students can instantly book study pods and group rooms. Larger spaces like lecture halls go through a quick online approval.",
+    a: "Every request (from students and teachers) goes to an administrator, who approves or rejects it online. While you wait, the time is held for you so nobody else can take it.",
   },
   {
-    q: "Can I set up a weekly booking?",
-    a: "Yes. Faculty and staff can create recurring bookings, for example every Monday 10:00–12:00 for the whole semester.",
+    q: "Can I book any time, or only fixed slots?",
+    a: "Any time you like: pick your own start and end (from 15 minutes up to 12 hours). Tell us how many people are coming and you only see rooms big enough for your group.",
   },
   {
     q: "How do I know a room has the equipment I need?",

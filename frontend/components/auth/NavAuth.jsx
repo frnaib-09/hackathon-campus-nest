@@ -102,10 +102,17 @@ export default function NavAuth() {
             {ROLE_LABEL[user.role]}
           </span>
         </div>
+        <Link
+          href="/dashboard"
+          className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-navy-700 transition-colors hover:bg-navy-50 hover:text-navy-900"
+        >
+          <Icon name="grid" className="h-4.5 w-4.5" />
+          Dashboard
+        </Link>
         <button
           type="button"
           onClick={signOut}
-          className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-navy-700 transition-colors hover:bg-red-50 hover:text-red-600"
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-navy-700 transition-colors hover:bg-red-50 hover:text-red-600"
         >
           <Icon name="logout" className="h-4.5 w-4.5" />
           Sign out
@@ -160,10 +167,10 @@ export function MobileNavAuth({ onNavigate }) {
   if (user) {
     return (
       <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-navy-50 px-3 py-3">
-        <div className="min-w-0">
+        <Link href="/dashboard" onClick={onNavigate} className="min-w-0">
           <p className="truncate font-semibold text-navy-900">{user.name}</p>
-          <p className="text-xs text-navy-500">{ROLE_LABEL[user.role]}</p>
-        </div>
+          <p className="text-xs font-semibold text-brand-600">{ROLE_LABEL[user.role]} · Open dashboard →</p>
+        </Link>
         <button
           type="button"
           onClick={() => {

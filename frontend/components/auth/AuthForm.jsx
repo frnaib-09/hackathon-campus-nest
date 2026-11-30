@@ -12,25 +12,34 @@ import { DEMO_ACCOUNTS } from "@/lib/demoAccounts";
 // Paths per role. Admin only has /login (admins are built in); students and teachers are prefixed.
 export const authPath = (role, mode) => (role === "admin" ? `/${mode}` : `/${role}/${mode}`);
 
+// Where to go after signing in: ?next=/some/path (same-site paths only), else the dashboard.
+function nextPath() {
+  try {
+    const next = new URLSearchParams(window.location.search).get("next");
+    if (next && next.startsWith("/") && !next.startsWith("//")) return next;
+  } catch {}
+  return "/dashboard";
+}
+
 const ROLES = {
   student: {
     label: "Student",
     idLabel: "Student ID",
     idPlaceholder: "e.g. 20240117",
     headline: "Your next study room is one click away.",
-    points: ["See every free study pod and group room", "Book group spaces for projects", "Check in with your phone at the door"],
+    points: ["Only see rooms big enough for your group", "Book group spaces for any time you need", "Check in to class by scanning the door QR"],
   },
   teacher: {
     label: "Teacher",
     idLabel: "Staff ID",
     idPlaceholder: "e.g. FAC-0423",
     headline: "Rooms for classes, exams and meetings.",
-    points: ["Reserve lecture halls and labs", "Set bookings to repeat every week", "Priority over casual bookings"],
+    points: ["Reserve lecture halls and labs for any time", "Take attendance with room QR codes", "Track every request in your dashboard"],
   },
   admin: {
     label: "Administrator",
     headline: "Manage every room on campus.",
-    points: ["Approve or reject booking requests", "Block rooms for maintenance", "Usage and no-show reports"],
+    points: ["Approve or reject booking requests", "Add rooms and close them for maintenance", "Print a QR code for every room"],
   },
 };
 
@@ -154,7 +163,7 @@ export default function AuthForm({ role, mode }) {
 
   // Already signed in → no reason to stay on an auth page.
   useEffect(() => {
-    if (ready && user && !busy) router.replace("/");
+    if (ready && user && !busy) router.replace(nextPath());
   }, [ready, user, busy, router]);
 
   async function onSubmit(e) {
@@ -165,7 +174,7 @@ export default function AuthForm({ role, mode }) {
     const payload = Object.fromEntries(new FormData(e.currentTarget));
     try {
       await authenticate(role, mode, payload);
-      router.replace("/");
+      router.replace(nextPath());
     } catch (err) {
       const { message: msg, fields } = readApiError(err);
       setErrors(fields);

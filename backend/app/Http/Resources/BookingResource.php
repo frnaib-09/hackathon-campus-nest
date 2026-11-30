@@ -1,0 +1,38 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Models\Booking;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/** @mixin Booking */
+class BookingResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'room' => new RoomResource($this->whenLoaded('room')),
+            'user' => new UserResource($this->whenLoaded('user')),
+            'start_at' => $this->start_at?->toIso8601ZuluString(),
+            'end_at' => $this->end_at?->toIso8601ZuluString(),
+            'purpose' => $this->purpose->value,
+            'title' => $this->title,
+            'reason' => $this->reason,
+            'attendees' => $this->attendees,
+            'course_code' => $this->course_code,
+            'contact_phone' => $this->contact_phone,
+            'status' => $this->status->value,
+            'has_ended' => $this->hasEnded(),
+            'can_cancel' => $this->isCancellable(),
+            'admin_note' => $this->admin_note,
+            'reviewed_by' => $this->whenLoaded('reviewer', fn () => $this->reviewer?->name),
+            'reviewed_at' => $this->reviewed_at?->toIso8601ZuluString(),
+            'cancel_reason' => $this->cancel_reason,
+            'cancelled_at' => $this->cancelled_at?->toIso8601ZuluString(),
+            'attendance_count' => $this->whenCounted('attendances'),
+            'created_at' => $this->created_at?->toIso8601ZuluString(),
+        ];
+    }
+}

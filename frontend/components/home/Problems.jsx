@@ -38,7 +38,7 @@ const PROBLEMS = [
     icon: "chart",
     problem: "No usage data",
     detail: "Facilities teams can't see which rooms are overused or always empty.",
-    fix: "Utilisation and no-show reports to guide timetabling and space planning.",
+    fix: "An admin dashboard with pending requests, live bookings and the most-booked rooms.",
   },
 ];
 

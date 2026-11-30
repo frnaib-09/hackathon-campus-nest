@@ -43,7 +43,7 @@ export default function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, ready, authenticate, signOut }), [user, ready, authenticate, signOut]);
+  const value = useMemo(() => ({ user, ready, authenticate, signOut, setUser }), [user, ready, authenticate, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

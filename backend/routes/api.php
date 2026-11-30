@@ -1,6 +1,12 @@
 <?php
 
+use App\Http\Controllers\Admin;
+use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\BookingController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RoomController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('auth')->group(function () {
@@ -14,5 +20,53 @@ Route::prefix('auth')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('me', [AuthController::class, 'me']);
         Route::post('logout', [AuthController::class, 'logout']);
+    });
+});
+
+// Public: anyone can search rooms and see when they're busy. Booking needs an account.
+Route::middleware('throttle:120,1')->group(function () {
+    Route::get('rooms', [RoomController::class, 'index']);
+    Route::get('rooms/{room}', [RoomController::class, 'show']);
+    Route::get('rooms/{room}/schedule', [RoomController::class, 'schedule']);
+});
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('dashboard', DashboardController::class);
+    Route::patch('profile', [ProfileController::class, 'update']);
+    Route::put('profile/password', [ProfileController::class, 'password'])->middleware('throttle:6,1');
+
+    // Students and teachers book rooms; every request waits for an admin.
+    Route::middleware('role:student,teacher')->group(function () {
+        Route::get('bookings', [BookingController::class, 'index']);
+        Route::post('bookings', [BookingController::class, 'store'])->middleware('throttle:20,1');
+        Route::get('bookings/{booking}', [BookingController::class, 'show']);
+        Route::post('bookings/{booking}/cancel', [BookingController::class, 'cancel']);
+    });
+
+    // QR attendance (bonus).
+    Route::middleware('role:student')->group(function () {
+        Route::post('attendance/check-in', [AttendanceController::class, 'checkIn'])->middleware('throttle:20,1');
+        Route::get('attendance/mine', [AttendanceController::class, 'mine']);
+    });
+    Route::middleware('role:teacher,admin')->group(function () {
+        Route::get('rooms/{room}/qr', [RoomController::class, 'qr']);
+        Route::get('bookings/{booking}/attendance', [AttendanceController::class, 'forBooking']);
+        Route::post('bookings/{booking}/attendance', [AttendanceController::class, 'mark']);
+        Route::delete('attendance/{attendance}', [AttendanceController::class, 'destroy']);
+    });
+
+    Route::prefix('admin')->middleware('role:admin')->group(function () {
+        Route::get('rooms', [Admin\RoomController::class, 'index']);
+        Route::post('rooms', [Admin\RoomController::class, 'store']);
+        Route::put('rooms/{room}', [Admin\RoomController::class, 'update']);
+        Route::delete('rooms/{room}', [Admin\RoomController::class, 'destroy']);
+        Route::post('rooms/{room}/qr', [Admin\RoomController::class, 'regenerateQr']);
+
+        Route::get('bookings', [Admin\BookingController::class, 'index']);
+        Route::post('bookings/{booking}/approve', [Admin\BookingController::class, 'approve']);
+        Route::post('bookings/{booking}/reject', [Admin\BookingController::class, 'reject']);
+        Route::post('bookings/{booking}/cancel', [Admin\BookingController::class, 'cancel']);
+
+        Route::get('users', [Admin\UserController::class, 'index']);
     });
 });

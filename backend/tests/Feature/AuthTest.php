@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -65,7 +66,7 @@ class AuthTest extends TestCase
     {
         $this->seed(DatabaseSeeder::class);
 
-        foreach (DatabaseSeeder::ACCOUNTS as $account) {
+        foreach (UserSeeder::ACCOUNTS as $account) {
             $user = User::where('email', $account['email'])->firstOrFail();
             $this->assertNotSame($account['password'], $user->password);
             $this->assertTrue(Hash::check($account['password'], $user->password));
@@ -78,7 +79,7 @@ class AuthTest extends TestCase
 
         // Running the seeder again must not create duplicates.
         $this->seed(DatabaseSeeder::class);
-        $this->assertDatabaseCount('users', count(DatabaseSeeder::ACCOUNTS));
+        $this->assertDatabaseCount('users', count(UserSeeder::ACCOUNTS));
     }
 
     public function test_user_can_log_in_through_their_own_portal(): void

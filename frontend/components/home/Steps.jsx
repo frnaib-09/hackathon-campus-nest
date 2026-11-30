@@ -5,13 +5,13 @@ import SectionHeading from "./SectionHeading";
 const STEPS = [
   { icon: "search", title: "Search", text: "Pick a time, then filter by building, group size and the equipment you need." },
   { icon: "calendar", title: "Book", text: "Reserve in one click. Special rooms go to the right approver automatically." },
-  { icon: "qr", title: "Check in", text: "Scan the QR code on the door within 15 minutes to keep your room." },
+  { icon: "qr", title: "Check in", text: "Students scan the QR code on the door and the teacher sees attendance instantly." },
 ];
 
 const EXTRAS = [
-  ["bell", "Reminders before every booking"],
+  ["users", "Rooms filtered by group size"],
   ["calendar", "Weekly calendar view"],
-  ["chart", "Usage & no-show reports"],
+  ["chart", "Admin usage dashboard"],
   ["shield", "Role-based access"],
 ];
 

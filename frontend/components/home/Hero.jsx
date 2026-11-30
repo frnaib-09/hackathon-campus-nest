@@ -70,7 +70,7 @@ export default function Hero() {
           </div>
 
           <ul className="mt-10 flex animate-rise flex-wrap gap-x-6 gap-y-3 text-[15px] font-medium whitespace-nowrap text-navy-700 [animation-delay:400ms]">
-            {["No double bookings", "Auto-release no-shows", "Approvals in hours"].map((t) => (
+            {["No double bookings", "Any time you need", "Approvals in hours"].map((t) => (
               <li key={t} className="flex items-center gap-2">
                 <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-600">
                   <Icon name="check" className="h-3.5 w-3.5" />

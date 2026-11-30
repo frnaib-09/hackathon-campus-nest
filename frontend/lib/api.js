@@ -40,6 +40,12 @@ export function readApiError(error) {
     const fields = Object.fromEntries(Object.entries(data.errors).map(([k, v]) => [k, v[0]]));
     return { message: null, fields };
   }
+  if (error?.response?.status === 409) {
+    return { message: data?.message, fields: {}, conflicts: data?.conflicts ?? [] };
+  }
+  if (error?.response?.status === 401) {
+    return { message: "Your session has ended. Please sign in again.", fields: {} };
+  }
   if (error?.response?.status === 429) {
     return { message: "Too many attempts. Please wait a minute and try again.", fields: {} };
   }

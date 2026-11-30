@@ -1,0 +1,445 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Icon from "@/components/Icon";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { RoleGate } from "@/components/dashboard/DashboardShell";
+import { Alert, Button, Card, Empty, Field, PageHeader, Spinner, inputClass } from "@/components/dashboard/ui";
+import { api, readApiError } from "@/lib/api";
+import { FEATURES, FEATURE_LABEL, PURPOSES } from "@/lib/rooms";
+import { combine, fmtDuration, fmtRange, fmtTime, nextQuarter, toDateInput, toTimeInput } from "@/lib/time";
+import { useLoad } from "@/lib/useLoad";
+
+export default function BookPage() {
+  return (
+    <RoleGate roles={["student", "teacher"]}>
+      <BookingForm />
+    </RoleGate>
+  );
+}
+
+function BookingForm() {
+  const { user } = useAuth();
+  const params = useSearchParams();
+
+  // Step 1: when + how many people + needs. Prefilled from the home page finder (?date=&start=&end=&people=&room=).
+  const [when, setWhen] = useState(() => {
+    const s = nextQuarter(60);
+    const e = new Date(s.getTime() + 90 * 60000);
+    return {
+      date: params.get("date") || toDateInput(s),
+      start: params.get("start") || toTimeInput(s),
+      end: params.get("end") || toTimeInput(e),
+      people: params.get("people") || "",
+      building: "",
+      features: [],
+    };
+  });
+  const [roomId, setRoomId] = useState(params.get("room") ? Number(params.get("room")) : null);
+  const [showBusy, setShowBusy] = useState(false);
+  const [done, setDone] = useState(null);
+
+  const startAt = combine(when.date, when.start);
+  const endAt = combine(when.date, when.end);
+  const people = Number(when.people);
+
+  const timeError = !startAt || !endAt
+    ? "Pick a date, start and end time."
+    : startAt <= new Date()
+      ? "The start time has already passed."
+      : endAt <= startAt
+        ? "The end time must be after the start time."
+        : (endAt - startAt) / 60000 < 15
+          ? "A booking must be at least 15 minutes."
+          : (endAt - startAt) / 3600000 > 12
+            ? "A booking can be at most 12 hours."
+            : null;
+  const peopleError = !when.people ? "Enter how many people will attend." : people < 1 ? "At least 1 person." : null;
+  const ready = !timeError && !peopleError;
+
+  const query = ready
+    ? {
+        min_capacity: people,
+        start: startAt.toISOString(),
+        end: endAt.toISOString(),
+        building: when.building || undefined,
+        features: when.features.length ? when.features : undefined,
+      }
+    : null;
+  const rooms = useLoad(ready ? "/rooms" : null, query);
+  const list = rooms.data?.data ?? [];
+  const free = list.filter((r) => r.available);
+  const busy = list.filter((r) => !r.available);
+  // A chosen room only counts while it still fits the current time and group size.
+  const room = list.find((r) => r.id === roomId && r.available);
+
+  const set = (k) => (e) => setWhen((w) => ({ ...w, [k]: e.target.value }));
+  const toggleFeature = (id) =>
+    setWhen((w) => ({ ...w, features: w.features.includes(id) ? w.features.filter((f) => f !== id) : [...w.features, id] }));
+
+  if (done) return <Success booking={done} onAgain={() => { setDone(null); setRoomId(null); }} />;
+
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        title="Book a room"
+        text="Choose any time you need: there are no fixed slots. Tell us how many people are coming and we'll only show rooms big enough for your group."
+      />
+
+      {/* step 1 */}
+      <Card>
+        <StepTitle n={1} title="When, and for how many people?" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Date">
+            <input type="date" className={inputClass} value={when.date} min={toDateInput(new Date())} onChange={set("date")} required />
+          </Field>
+          <Field label="Start time">
+            <input type="time" className={inputClass} value={when.start} onChange={set("start")} step={300} required />
+          </Field>
+          <Field label="End time" hint={!timeError && startAt && endAt ? `Duration: ${fmtDuration(startAt, endAt)}` : null}>
+            <input type="time" className={inputClass} value={when.end} onChange={set("end")} step={300} required />
+          </Field>
+          <Field label="Number of people" hint="Rooms smaller than this are hidden.">
+            <input
+              type="number"
+              min={1}
+              max={rooms.data?.meta?.max_capacity || 1000}
+              inputMode="numeric"
+              placeholder="e.g. 25"
+              className={inputClass}
+              value={when.people}
+              onChange={set("people")}
+              required
+            />
+          </Field>
+        </div>
+
+        <div className="mt-5 grid gap-4 lg:grid-cols-[14rem_1fr]">
+          <Field label="Building" optional>
+            <select className={inputClass} value={when.building} onChange={set("building")}>
+              <option value="">Any building</option>
+              {(rooms.data?.meta?.buildings ?? []).map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+            </select>
+          </Field>
+          <div>
+            <p className="text-sm font-semibold text-navy-700">
+              Room must have <span className="text-xs font-normal text-navy-400">(optional)</span>
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {FEATURES.map((f) => {
+                const on = when.features.includes(f.id);
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleFeature(f.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition ${
+                      on ? "border-navy-900 bg-navy-900 text-white" : "border-navy-200 bg-white text-navy-700 hover:border-navy-400"
+                    }`}
+                  >
+                    {on && <Icon name="check" className="h-3.5 w-3.5" />}
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {(timeError || peopleError) && (
+          <p className="mt-4 flex items-center gap-2 text-sm text-navy-500">
+            <Icon name="info" className="h-4 w-4 text-brand-500" />
+            {timeError || peopleError}
+          </p>
+        )}
+      </Card>
+
+      {/* rooms that fit */}
+      {ready && (
+        <Card>
+          <StepTitle n={2} title="Pick a room that fits" />
+          {rooms.error && <Alert>{rooms.error}</Alert>}
+          {rooms.loading && !rooms.data && <Spinner label="Finding rooms…" />}
+          {rooms.data && (
+            <>
+              <p className="mb-4 text-sm text-navy-600" aria-live="polite">
+                <span className="font-bold text-navy-900">{free.length}</span> room{free.length === 1 ? "" : "s"} free for{" "}
+                <span className="font-semibold">{people} {people === 1 ? "person" : "people"}</span> on {fmtRange(startAt, endAt)}
+                {busy.length > 0 && (
+                  <>
+                    {" · "}
+                    <button type="button" className="font-semibold text-brand-600 hover:text-brand-700" onClick={() => setShowBusy((v) => !v)}>
+                      {showBusy ? "Hide" : "Show"} {busy.length} booked
+                    </button>
+                  </>
+                )}
+              </p>
+              {list.length === 0 ? (
+                <Empty
+                  icon="search"
+                  title="No room is big enough"
+                  text={`No open room seats ${people} people${when.features.length || when.building ? " with these filters" : ""}. Try fewer people or remove a filter.`}
+                />
+              ) : free.length === 0 && !showBusy ? (
+                <Empty icon="clash" title="Every matching room is booked then" text="Try a different time, or show the booked rooms to see when they are busy." />
+              ) : (
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {[...free, ...(showBusy ? busy : [])].map((r) => (
+                    <RoomOption key={r.id} room={r} people={people} selected={r.id === room?.id} onSelect={() => setRoomId(r.id)} />
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
+      {/* details */}
+      {ready && room && (
+        <DetailsForm
+          key={room.id}
+          user={user}
+          room={room}
+          people={people}
+          startAt={startAt}
+          endAt={endAt}
+          date={when.date}
+          onDone={setDone}
+          onConflict={rooms.reload}
+        />
+      )}
+    </div>
+  );
+}
+
+function StepTitle({ n, title }) {
+  return (
+    <h2 className="mb-5 flex items-center gap-3 text-lg font-bold text-navy-900">
+      <span className="grid h-7 w-7 place-items-center rounded-full bg-brand-500 text-sm text-white">{n}</span>
+      {title}
+    </h2>
+  );
+}
+
+function RoomOption({ room, people, selected, onSelect }) {
+  const fill = Math.min(100, Math.round((people / room.capacity) * 100));
+  return (
+    <li>
+      <button
+        type="button"
+        disabled={!room.available}
+        onClick={onSelect}
+        aria-pressed={selected}
+        className={`flex h-full w-full flex-col rounded-xl border p-4 text-left transition ${
+          selected
+            ? "border-brand-500 ring-4 ring-brand-500/15"
+            : room.available
+              ? "border-navy-100 hover:-translate-y-0.5 hover:border-navy-300 hover:shadow-md"
+              : "cursor-not-allowed border-navy-100 bg-navy-50/70 opacity-70"
+        }`}
+      >
+        <div className="flex w-full items-start justify-between gap-2">
+          <div>
+            <p className="font-bold text-navy-900">{room.name}</p>
+            <p className="text-sm text-navy-500">
+              {room.type} · {room.code}
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${
+              selected ? "bg-brand-100 text-brand-700" : room.available ? "bg-emerald-50 text-emerald-700" : "bg-navy-100 text-navy-500"
+            }`}
+          >
+            {selected ? "Selected" : room.available ? "Free" : "Booked"}
+          </span>
+        </div>
+        <p className="mt-3 flex items-center gap-1.5 text-sm text-navy-600">
+          <Icon name="pin" className="h-4 w-4 text-navy-400" />
+          {room.building}, floor {room.floor}
+        </p>
+        <div className="mt-2 text-sm text-navy-600">
+          <p className="flex items-center gap-1.5">
+            <Icon name="users" className="h-4 w-4 text-navy-400" />
+            {room.capacity} seats · your group fills {fill}%
+          </p>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-navy-100">
+            <div className="h-full rounded-full bg-navy-700" style={{ width: `${fill}%` }} />
+          </div>
+        </div>
+        {room.features.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1">
+            {room.features.map((f) => (
+              <span key={f} className="rounded-md bg-navy-50 px-1.5 py-0.5 text-xs text-navy-600">
+                {FEATURE_LABEL[f]}
+              </span>
+            ))}
+          </div>
+        )}
+      </button>
+    </li>
+  );
+}
+
+/** The room's bookings on the chosen day, with the requested time highlighted. */
+function DayTimeline({ room, date, startAt, endAt }) {
+  const dayStart = combine(date, "00:00");
+  const dayEnd = new Date(dayStart.getTime() + 86400000);
+  const { data } = useLoad(`/rooms/${room.id}/schedule`, { from: dayStart.toISOString(), to: dayEnd.toISOString() });
+  const busy = data?.data ?? [];
+
+  // Show 7:00–22:00, widened if a booking or the request falls outside it.
+  const hours = [startAt, endAt, ...busy.flatMap((b) => [new Date(b.start_at), new Date(b.end_at)])]
+    .map((d) => Math.max(0, Math.min(24, (d - dayStart) / 3600000)));
+  const from = Math.floor(Math.min(7, ...hours));
+  const to = Math.ceil(Math.max(22, ...hours));
+  const pos = (d) => `${((Math.max(from, Math.min(to, (new Date(d) - dayStart) / 3600000)) - from) / (to - from)) * 100}%`;
+  const width = (a, b) => `calc(${pos(b)} - ${pos(a)})`;
+
+  return (
+    <div>
+      <p className="text-sm font-semibold text-navy-700">{room.name} on this day</p>
+      <div className="relative mt-2 h-10 overflow-hidden rounded-lg bg-navy-50 ring-1 ring-navy-100">
+        {busy.map((b, i) => (
+          <div
+            key={i}
+            title={`Booked ${fmtTime(b.start_at)} – ${fmtTime(b.end_at)}`}
+            className="absolute inset-y-0 bg-[repeating-linear-gradient(135deg,var(--color-navy-300)_0_4px,var(--color-navy-200)_4px_8px)]"
+            style={{ left: pos(b.start_at), width: width(b.start_at, b.end_at) }}
+          />
+        ))}
+        <div
+          className="absolute inset-y-1 rounded-md bg-brand-500/85 ring-2 ring-white"
+          style={{ left: pos(startAt), width: width(startAt, endAt) }}
+          title="Your request"
+        />
+      </div>
+      <div className="mt-1 flex justify-between text-xs text-navy-400 tabular-nums">
+        {Array.from({ length: 5 }, (_, i) => Math.round(from + ((to - from) * i) / 4)).map((h) => (
+          <span key={h}>{String(h).padStart(2, "0")}:00</span>
+        ))}
+      </div>
+      <p className="mt-2 flex flex-wrap gap-4 text-xs text-navy-500">
+        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm bg-brand-500" /> Your request</span>
+        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm bg-[repeating-linear-gradient(135deg,var(--color-navy-300)_0_3px,var(--color-navy-200)_3px_6px)]" /> Already booked</span>
+        {busy.length === 0 && <span>No other bookings this day.</span>}
+      </p>
+    </div>
+  );
+}
+
+function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConflict }) {
+  const [errors, setErrors] = useState({});
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const purposes = useMemo(() => PURPOSES.filter((p) => user.role === "teacher" || !p.teacherOnly), [user.role]);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErrors({});
+    setMessage(null);
+    const form = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      const { data } = await api.post("/bookings", {
+        ...form,
+        room_id: room.id,
+        attendees: people,
+        start_at: startAt.toISOString(),
+        end_at: endAt.toISOString(),
+      });
+      onDone(data.data);
+    } catch (err) {
+      const { message: msg, fields, conflicts } = readApiError(err);
+      setErrors(fields);
+      setMessage(
+        conflicts?.length
+          ? `${msg} Busy: ${conflicts.map((c) => `${fmtTime(c.start_at)}–${fmtTime(c.end_at)}`).join(", ")}.`
+          : msg || (fields.start_at || fields.end_at || fields.attendees ? "Please check the time and group size above." : null),
+      );
+      if (conflicts?.length) onConflict();
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="animate-enter">
+      <StepTitle n={3} title="Booking details" />
+      <div className="mb-6 rounded-xl bg-navy-50 p-4">
+        <p className="font-bold text-navy-900">
+          {room.name} <span className="font-normal text-navy-500">· {room.building}</span>
+        </p>
+        <p className="text-sm text-navy-600">
+          {fmtRange(startAt, endAt)} · {people} {people === 1 ? "person" : "people"} of {room.capacity} seats
+        </p>
+        <div className="mt-4">
+          <DayTimeline room={room} date={date} startAt={startAt} endAt={endAt} />
+        </div>
+      </div>
+
+      {message && <Alert className="mb-5">{message}</Alert>}
+
+      <form onSubmit={submit} className="grid gap-5 sm:grid-cols-2" noValidate>
+        <Field label={user.role === "student" ? "Student ID" : "Staff ID"} error={errors.university_id} hint="Must match the ID on your account.">
+          <input name="university_id" defaultValue={user.university_id ?? ""} className={inputClass} aria-invalid={Boolean(errors.university_id)} required />
+        </Field>
+        <Field label="Purpose" error={errors.purpose}>
+          <select name="purpose" className={inputClass} defaultValue={user.role === "teacher" ? "class" : "study_group"} aria-invalid={Boolean(errors.purpose)}>
+            {purposes.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Title" error={errors.title} className="sm:col-span-2" hint="Shown to the admin, e.g. “CSE 321 lecture” or “Robotics club meeting”.">
+          <input name="title" maxLength={120} className={inputClass} aria-invalid={Boolean(errors.title)} required />
+        </Field>
+        <Field label="Reason / description" error={errors.reason} className="sm:col-span-2" hint="Why you need this room (at least 10 characters).">
+          <textarea name="reason" rows={4} maxLength={1000} className={inputClass} aria-invalid={Boolean(errors.reason)} required />
+        </Field>
+        <Field label="Course code" optional error={errors.course_code}>
+          <input name="course_code" maxLength={30} placeholder="e.g. CSE321" className={inputClass} />
+        </Field>
+        <Field label="Contact phone" optional error={errors.contact_phone}>
+          <input name="contact_phone" type="tel" maxLength={30} placeholder="e.g. +880 1712 345678" className={inputClass} aria-invalid={Boolean(errors.contact_phone)} />
+        </Field>
+        <div className="flex flex-col-reverse gap-3 sm:col-span-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-center gap-2 text-sm text-navy-500">
+            <Icon name="shield" className="h-4 w-4 text-brand-500" />
+            An administrator reviews every request. The time is held for you while you wait.
+          </p>
+          <Button type="submit" busy={busy} icon="arrow">
+            Send request
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function Success({ booking, onAgain }) {
+  return (
+    <Card className="mx-auto max-w-xl animate-rise text-center">
+      <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
+        <Icon name="check" className="h-7 w-7" />
+      </span>
+      <h1 className="mt-5 text-2xl font-extrabold text-navy-900">Request sent</h1>
+      <p className="mt-2 text-navy-600">
+        <span className="font-semibold">{booking.room?.name}</span> is held for you on {fmtRange(booking.start_at, booking.end_at)}. An
+        administrator will approve or reject it soon. You can follow it in My bookings.
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <Button href="/dashboard/bookings" icon="calendar">
+          My bookings
+        </Button>
+        <Button variant="outline" onClick={onAgain}>
+          Book another
+        </Button>
+      </div>
+    </Card>
+  );
+}

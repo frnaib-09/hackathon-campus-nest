@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import Icon from "@/components/Icon";
@@ -43,7 +44,9 @@ export default function Home() {
               text="Choose a time and what you need. Free rooms show up first. Try it."
             />
             <Reveal className="mt-10">
-              <RoomFinder />
+              <Suspense fallback={<div className="h-96 animate-pulse rounded-2xl bg-white" aria-hidden="true" />}>
+                <RoomFinder />
+              </Suspense>
             </Reveal>
           </div>
         </section>

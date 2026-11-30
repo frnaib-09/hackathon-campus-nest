@@ -10,15 +10,15 @@ const ROLES = [
     label: "Students",
     title: "Find a place to study or meet, fast.",
     text: "No more wandering the library. See every free study pod and group room on campus and grab one before you get there.",
-    points: ["Find a study room in seconds", "Book group spaces for projects", "Reminders before your booking", "Check in with your phone"],
+    points: ["Find a study room in seconds", "Book group spaces for projects", "Only rooms that fit your group", "Check in with your phone"],
   },
   {
     id: "faculty",
     icon: "calendar",
     label: "Faculty & staff",
     title: "Rooms for classes, exams and meetings.",
-    text: "Book make-up classes and exam halls without chasing the department office, and set them to repeat every week.",
-    points: ["Reserve lecture halls and labs", "Recurring weekly bookings", "Priority over casual bookings", "Equipment listed for every room"],
+    text: "Book make-up classes and exam halls without chasing the department office, for any time you need.",
+    points: ["Reserve lecture halls and labs", "QR attendance for every class", "Track requests in your dashboard", "Equipment listed for every room"],
   },
   {
     id: "admins",
@@ -26,7 +26,7 @@ const ROLES = [
     label: "Administrators",
     title: "Full control and real data.",
     text: "Approve special requests online, block rooms for maintenance and see exactly how your spaces are used.",
-    points: ["Approve or reject requests online", "Block rooms for maintenance", "Utilisation and no-show reports", "Manage buildings and rooms"],
+    points: ["Approve or reject requests online", "Block rooms for maintenance", "Print a QR code for every room", "Manage buildings and rooms"],
   },
 ];
 
