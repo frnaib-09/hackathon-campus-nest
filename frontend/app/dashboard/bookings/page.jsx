@@ -24,28 +24,49 @@ const MY_TABS = [
   { value: "all", label: "All", params: {} },
 ];
 
+// Teachers also get the class bookings that batches made for them.
+const TEACHER_TABS = [
+  { value: "classes", label: "Booked for my classes", params: { scope: "assigned", when: "upcoming" } },
+  ...MY_TABS,
+  { value: "classes_all", label: "All class bookings", params: { scope: "assigned" } },
+];
+
 function MyBookings() {
-  const [tab, setTab] = useState("upcoming");
+  const { user } = useAuth();
+  const params = useSearchParams();
+  const tabs = user.role === "teacher" ? TEACHER_TABS : MY_TABS;
+  const [tab, setTab] = useState(() => (tabs.some((t) => t.value === params.get("tab")) ? params.get("tab") : "upcoming"));
   const [detail, setDetail] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const [flash, setFlash] = useState(null);
-  const { data, error, loading, reload } = useLoad("/bookings", MY_TABS.find((t) => t.value === tab).params);
+  const { data, error, loading, reload } = useLoad("/bookings", tabs.find((t) => t.value === tab).params);
   const items = data?.data ?? [];
+  const isClassTab = tab.startsWith("classes");
 
   return (
     <div className="space-y-6">
-      <PageHeader title="My bookings" text="Every room request you've made. You can cancel a booking any time before it ends.">
+      <PageHeader
+        title={isClassTab ? "Booked for my classes" : "My bookings"}
+        text={
+          isClassTab
+            ? "Rooms that students booked for your classes. You can see each batch, and cancel a booking if the batch made a mistake."
+            : "Every room request you've made. You can cancel a booking any time before it ends."
+        }
+      >
         <Button href="/dashboard/book" icon="plus">
           Book a room
         </Button>
       </PageHeader>
-      <Tabs value={tab} onChange={setTab} options={MY_TABS} />
+      <Tabs value={tab} onChange={setTab} options={tabs} />
       {flash && <Alert tone="success">{flash}</Alert>}
       {error && <Alert>{error}</Alert>}
       {loading && !data ? (
         <Spinner />
       ) : items.length === 0 ? (
-        <Empty title="No bookings here" text="Bookings you make will show up in this list.">
+        <Empty
+          title="No bookings here"
+          text={isClassTab ? "When a batch books a room for one of your classes, it shows up here." : "Bookings you make will show up in this list."}
+        >
           <Button href="/dashboard/book" icon="plus">
             Book a room
           </Button>
@@ -53,7 +74,7 @@ function MyBookings() {
       ) : (
         <div className="space-y-3">
           {items.map((b) => (
-            <BookingRow key={b.id} booking={b}>
+            <BookingRow key={b.id} booking={b} showUser={isClassTab}>
               <Button variant="ghost" onClick={() => setDetail(b)}>
                 Details
               </Button>
@@ -68,17 +89,17 @@ function MyBookings() {
       )}
 
       <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title="Booking details" wide>
-        {detail && <BookingDetail booking={detail} />}
+        {detail && <BookingDetail booking={detail} showUser={detail.user?.id !== user.id} />}
       </Modal>
       <ActionModal
         key={`cancel-${cancelling?.id}`}
         booking={cancelling}
         onClose={() => setCancelling(null)}
-        title="Cancel this booking?"
+        title={cancelling && cancelling.user?.id !== user.id ? `Cancel batch ${cancelling.batch ?? ""}'s booking?` : "Cancel this booking?"}
         url={(b) => `/bookings/${b.id}/cancel`}
         field="reason"
-        label="Reason"
-        optional
+        label={cancelling && cancelling.user?.id !== user.id ? "Reason (shown to the batch)" : "Reason"}
+        optional={!cancelling || cancelling.user?.id === user.id}
         confirm="Cancel booking"
         variant="danger"
         onDone={(msg) => {
@@ -280,6 +301,8 @@ function BookingDetail({ booking: b, showUser }) {
     ["Room", b.room ? `${b.room.name} (${b.room.code}) · ${b.room.building}, floor ${b.room.floor} · ${b.room.capacity} seats` : "–"],
     ["When", `${fmtRange(b.start_at, b.end_at)} (${fmtDuration(b.start_at, b.end_at)})`],
     showUser && b.user && ["Requested by", `${b.user.name} · ${b.user.role} · ${b.user.university_id} · ${b.user.email}`],
+    b.batch && ["Batch", b.batch],
+    b.teacher && ["Class of", `${b.teacher.name}${b.teacher.department ? ` · ${b.teacher.department}` : ""}`],
     ["Purpose", PURPOSE_LABEL[b.purpose]],
     ["Title", b.title],
     ["Reason", b.reason],
@@ -289,6 +312,10 @@ function BookingDetail({ booking: b, showUser }) {
     ["Requested", fmtDateTime(b.created_at)],
     b.reviewed_at && ["Reviewed", `${fmtDateTime(b.reviewed_at)}${b.reviewed_by ? ` by ${b.reviewed_by}` : ""}`],
     b.admin_note && ["Admin note", b.admin_note],
+    b.status === "cancelled" && [
+      "Cancelled",
+      `${b.cancelled_at ? fmtDateTime(b.cancelled_at) : ""}${b.auto_cancelled ? " · automatically" : b.cancelled_by ? ` by ${b.cancelled_by}` : ""}`,
+    ],
     b.cancel_reason && ["Cancel reason", b.cancel_reason],
   ].filter(Boolean);
 

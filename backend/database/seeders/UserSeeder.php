@@ -22,11 +22,11 @@ class UserSeeder extends Seeder
         ['role' => Role::Teacher, 'name' => 'Dr. Nusrat Jahan', 'email' => 'nusrat@campusnest.test', 'password' => 'Teacher@1234', 'university_id' => 'FAC-0002', 'department' => 'Electrical & Electronic Engineering'],
         ['role' => Role::Teacher, 'name' => 'Prof. Kamal Hossain', 'email' => 'kamal@campusnest.test', 'password' => 'Teacher@1234', 'university_id' => 'FAC-0003', 'department' => 'Business Administration'],
 
-        ['role' => Role::Student, 'name' => 'Demo Student', 'email' => 'student@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240001', 'department' => 'Computer Science & Engineering'],
-        ['role' => Role::Student, 'name' => 'Tanvir Ahmed', 'email' => 'tanvir@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240002', 'department' => 'Computer Science & Engineering'],
-        ['role' => Role::Student, 'name' => 'Sadia Islam', 'email' => 'sadia@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240003', 'department' => 'Electrical & Electronic Engineering'],
-        ['role' => Role::Student, 'name' => 'Rafiul Karim', 'email' => 'rafiul@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240004', 'department' => 'Business Administration'],
-        ['role' => Role::Student, 'name' => 'Mehjabin Chowdhury', 'email' => 'mehjabin@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240005', 'department' => 'Computer Science & Engineering'],
+        ['role' => Role::Student, 'name' => 'Demo Student', 'email' => 'student@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240001', 'department' => 'Computer Science & Engineering', 'batch' => 'CSE-52'],
+        ['role' => Role::Student, 'name' => 'Tanvir Ahmed', 'email' => 'tanvir@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240002', 'department' => 'Computer Science & Engineering', 'batch' => 'CSE-52'],
+        ['role' => Role::Student, 'name' => 'Sadia Islam', 'email' => 'sadia@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240003', 'department' => 'Electrical & Electronic Engineering', 'batch' => 'EEE-50'],
+        ['role' => Role::Student, 'name' => 'Rafiul Karim', 'email' => 'rafiul@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240004', 'department' => 'Business Administration', 'batch' => 'BBA-48'],
+        ['role' => Role::Student, 'name' => 'Mehjabin Chowdhury', 'email' => 'mehjabin@campusnest.test', 'password' => 'Student@1234', 'university_id' => '20240005', 'department' => 'Computer Science & Engineering', 'batch' => 'CSE-52'],
     ];
 
     public function run(): void
@@ -39,6 +39,7 @@ class UserSeeder extends Seeder
                     'role' => $account['role'],
                     'university_id' => $account['university_id'],
                     'department' => $account['department'],
+                    'batch' => $account['batch'] ?? null,
                     'password' => Hash::make($account['password']),
                     'email_verified_at' => now(),
                 ],

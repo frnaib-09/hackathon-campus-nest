@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\Role;
 use App\Http\Resources\UserResource;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -11,15 +13,20 @@ use Illuminate\Validation\ValidationException;
 
 class ProfileController extends Controller
 {
-    /** PATCH /profile  — name and department. Email, role and ID are fixed. */
+    /** PATCH /profile  — name, department and (students) batch. Email, role and ID are fixed. */
     public function update(Request $request): JsonResponse
     {
+        $user = $request->user();
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'department' => ['nullable', 'string', 'max:255'],
-        ]);
+            'batch' => [$user->role === Role::Student ? 'required' : 'prohibited', 'nullable', 'string', 'max:30', 'regex:/^[A-Za-z0-9][A-Za-z0-9\s\-_]*$/'],
+        ], ['batch.regex' => 'Use letters, numbers and dashes only, e.g. CSE-52.']);
 
-        $request->user()->update($data);
+        if (array_key_exists('batch', $data)) {
+            $data['batch'] = User::normalizeBatch($data['batch']);
+        }
+        $user->update($data);
 
         return response()->json(['user' => new UserResource($request->user()), 'message' => 'Profile saved.']);
     }

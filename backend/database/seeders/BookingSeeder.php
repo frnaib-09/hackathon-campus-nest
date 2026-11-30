@@ -41,6 +41,11 @@ class BookingSeeder extends Seeder
             ['CL-S1', 'student@campusnest.test', $day(1, 8), $day(1, 10), 'study_group', 'Algorithms study group', 'Preparing for the algorithms quiz with my project team.', 5, null, 'approved'],
             ['BS-BOARD', 'rafiul@campusnest.test', $day(2, 6), $day(2, 7, 30), 'meeting', 'Business Club meeting', 'Monthly planning meeting for the business club committee.', 12, null, 'approved'],
 
+            // Class bookings made by a student (class representative) for a teacher.
+            ['SB-204', 'tanvir@campusnest.test', $day(1, 6), $day(1, 7, 30), 'class', 'CSE 350 · Extra class', 'Extra class requested by Sir for the software engineering project review.', 30, 'CSE350', 'approved', 'teacher@campusnest.test'],
+            ['BS-120', 'mehjabin@campusnest.test', $day(2, 4), $day(2, 5, 30), 'class', 'CSE 321 · Make-up class', 'Make-up for the class missed on the holiday, as discussed with Sir.', 40, 'CSE321', 'pending', 'teacher@campusnest.test'],
+            ['SB-204', 'sadia@campusnest.test', $day(3, 6), $day(3, 7), 'class', 'EEE 201 · Quiz review', 'Madam asked us to book a room for the quiz review session.', 28, 'EEE201', 'pending', 'nusrat@campusnest.test'],
+
             // Pending → waiting in the admin queue.
             ['CL-CONF', 'student@campusnest.test', $day(2, 9), $day(2, 11), 'meeting', 'Hackathon team planning', 'Planning our hackathon project with the team and mentor.', 8, null, 'pending'],
             ['EH-415', 'tanvir@campusnest.test', $day(3, 5), $day(3, 8), 'study_group', 'UI design sprint', 'Working on the UI for our software engineering course project.', 6, 'CSE350', 'pending'],
@@ -56,13 +61,19 @@ class BookingSeeder extends Seeder
             ['EH-415', 'student@campusnest.test', $day(2, 3), $day(2, 4), 'study_group', 'Poster design', 'Designing the poster for our club event.', 4, null, 'cancelled'],
         ];
 
-        foreach ($rows as [$code, $email, $start, $end, $purpose, $title, $reason, $people, $course, $status]) {
+        foreach ($rows as $row) {
+            [$code, $email, $start, $end, $purpose, $title, $reason, $people, $course, $status] = $row;
             $status = BookingStatus::from($status);
+            $owner = User::where('email', $email)->first();
+            // Teachers' own classes are linked to themselves; student-made classes to the named teacher.
+            $teacherId = $purpose === 'class' ? ($row[10] ?? null ? $user($row[10]) : $owner->id) : null;
             $reviewed = in_array($status, [BookingStatus::Approved, BookingStatus::Rejected], true);
 
             $booking = Booking::create([
                 'room_id' => $room($code),
-                'user_id' => $user($email),
+                'user_id' => $owner->id,
+                'teacher_id' => $teacherId,
+                'batch' => $owner->batch,
                 'start_at' => Carbon::parse($start),
                 'end_at' => Carbon::parse($end),
                 'purpose' => $purpose,
@@ -76,6 +87,7 @@ class BookingSeeder extends Seeder
                 'reviewed_at' => $reviewed ? now() : null,
                 'cancel_reason' => $status === BookingStatus::Cancelled ? 'We finished the poster early.' : null,
                 'cancelled_at' => $status === BookingStatus::Cancelled ? now() : null,
+                'cancelled_by' => $status === BookingStatus::Cancelled ? $owner->id : null,
             ]);
 
             // Past classes: most students attended.
@@ -92,10 +104,17 @@ class BookingSeeder extends Seeder
             }
         }
 
-        // Two students already checked in to the class running now.
-        $live = Booking::where('title', 'CSE 321 · Database Systems')->runningNow()->first();
-        foreach (['tanvir@campusnest.test', 'sadia@campusnest.test'] as $email) {
-            Attendance::create(['booking_id' => $live->id, 'user_id' => $user($email), 'method' => 'qr', 'checked_in_at' => now()->subMinutes(10)]);
+        // Students already checked in to the classes running now (otherwise they'd be auto-cancelled
+        // as no-shows 20 minutes after the start).
+        $live = [
+            'CSE 321 · Database Systems' => ['tanvir@campusnest.test', 'mehjabin@campusnest.test'],
+            'EEE 201 · Circuit Analysis' => ['sadia@campusnest.test'],
+        ];
+        foreach ($live as $title => $emails) {
+            $booking = Booking::where('title', $title)->runningNow()->first();
+            foreach ($emails as $email) {
+                Attendance::create(['booking_id' => $booking->id, 'user_id' => $user($email), 'method' => 'qr', 'checked_in_at' => now()->subMinutes(10)]);
+            }
         }
     }
 }

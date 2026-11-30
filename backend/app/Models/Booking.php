@@ -12,14 +12,55 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'room_id', 'user_id', 'start_at', 'end_at', 'purpose', 'title', 'reason', 'attendees',
+    'room_id', 'user_id', 'teacher_id', 'batch', 'start_at', 'end_at', 'purpose', 'title', 'reason', 'attendees',
     'course_code', 'contact_phone', 'status', 'admin_note', 'reviewed_by', 'reviewed_at',
-    'cancel_reason', 'cancelled_at',
+    'cancel_reason', 'cancelled_at', 'cancelled_by',
 ])]
 class Booking extends Model
 {
     /** Students may check in this many minutes before a session starts. */
     public const CHECK_IN_EARLY_MINUTES = 15;
+
+    /** An approved booking with no check-in this many minutes after it starts is cancelled. */
+    public const NO_SHOW_MINUTES = 20;
+
+    public const NO_SHOW_REASON = 'Cancelled automatically: nobody checked in within 20 minutes of the start time.';
+
+    /**
+     * Cancel approved bookings that started NO_SHOW_MINUTES+ ago with no check-in, freeing the room.
+     * Runs every minute from the scheduler, and also on busy endpoints so it works without a cron.
+     *
+     * @return int number of bookings cancelled
+     */
+    public static function releaseNoShows(): int
+    {
+        return static::query()
+            ->where('status', BookingStatus::Approved->value)
+            ->where('start_at', '<=', now()->utc()->subMinutes(self::NO_SHOW_MINUTES))
+            ->whereDoesntHave('attendances')
+            ->update([
+                'status' => BookingStatus::Cancelled->value,
+                'cancel_reason' => self::NO_SHOW_REASON,
+                'cancelled_at' => now(),
+                'cancelled_by' => null,
+                'updated_at' => now(),
+            ]);
+    }
+
+    public function teacher(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'teacher_id');
+    }
+
+    public function canceller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    public function isAutoCancelled(): bool
+    {
+        return $this->status === BookingStatus::Cancelled && $this->cancelled_by === null && $this->cancel_reason === self::NO_SHOW_REASON;
+    }
 
     protected function casts(): array
     {

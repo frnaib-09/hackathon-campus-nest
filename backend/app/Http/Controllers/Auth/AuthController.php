@@ -28,12 +28,16 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::defaults()],
             'university_id' => ['required', 'string', 'max:50', Rule::unique(User::class)],
             'department' => ['nullable', 'string', 'max:255'],
+            // Students: e.g. CSE-52. Teachers use it to recognise who booked their class.
+            'batch' => [$role === Role::Student ? 'required' : 'prohibited', 'nullable', 'string', 'max:30', 'regex:/^[A-Za-z0-9][A-Za-z0-9\s\-_]*$/'],
         ];
 
         $data = $request->validate($rules, [
             'university_id.required' => $role === Role::Student
                 ? 'Please enter your student ID.'
                 : 'Please enter your staff ID.',
+            'batch.required' => 'Please enter your batch, e.g. CSE-52.',
+            'batch.regex' => 'Use letters, numbers and dashes only, e.g. CSE-52.',
         ]);
 
         $user = User::create([
@@ -43,6 +47,7 @@ class AuthController extends Controller
             'role' => $role,
             'university_id' => $data['university_id'] ?? null,
             'department' => $data['department'] ?? null,
+            'batch' => User::normalizeBatch($data['batch'] ?? null),
         ]);
 
         return $this->tokenResponse($user, 201);
@@ -106,6 +111,7 @@ class AuthController extends Controller
             'role' => $user->role->value,
             'university_id' => $user->university_id,
             'department' => $user->department,
+            'batch' => $user->batch,
         ];
     }
 }

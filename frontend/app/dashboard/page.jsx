@@ -53,7 +53,11 @@ function MemberOverview({ data, role }) {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Upcoming (approved)" value={s.upcoming} icon="calendar" accent="green" />
         <StatTile label="Waiting for approval" value={s.pending} icon="clock" accent="amber" />
-        <StatTile label="All bookings" value={s.total} icon="list" />
+        {role === "teacher" ? (
+          <StatTile label="Booked for my classes" value={s.class_requests} icon="list" hint="By students, upcoming" />
+        ) : (
+          <StatTile label="All bookings" value={s.total} icon="list" />
+        )}
         {role === "student" ? (
           <StatTile label="Class check-ins" value={s.check_ins} icon="qr" accent="brand" />
         ) : (
@@ -79,6 +83,30 @@ function MemberOverview({ data, role }) {
                   Take attendance
                 </Button>
               </BookingRow>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {role === "teacher" && data.assigned?.length > 0 && (
+        <Card>
+          <CardTitle action={<Link href="/dashboard/bookings?tab=classes" className="text-sm font-semibold text-brand-600">See all</Link>}>
+            Booked for your classes
+          </CardTitle>
+          <div className="space-y-3">
+            {data.assigned.map((b) => (
+              <BookingRow key={b.id} booking={b} showUser />
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {role === "student" && data.batch_upcoming?.length > 0 && (
+        <Card>
+          <CardTitle>Your batch ({data.batch}) has booked</CardTitle>
+          <div className="space-y-3">
+            {data.batch_upcoming.map((b) => (
+              <BookingRow key={b.id} booking={b} showUser />
             ))}
           </div>
         </Card>

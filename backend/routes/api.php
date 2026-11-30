@@ -37,6 +37,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Students and teachers book rooms; every request waits for an admin.
     Route::middleware('role:student,teacher')->group(function () {
+        Route::get('teachers', [BookingController::class, 'teachers']);
+        Route::get('bookings/batch-check', [BookingController::class, 'batchCheck']);
         Route::get('bookings', [BookingController::class, 'index']);
         Route::post('bookings', [BookingController::class, 'store'])->middleware('throttle:20,1');
         Route::get('bookings/{booking}', [BookingController::class, 'show']);
@@ -46,6 +48,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // QR attendance (bonus).
     Route::middleware('role:student')->group(function () {
         Route::post('attendance/check-in', [AttendanceController::class, 'checkIn'])->middleware('throttle:20,1');
+        Route::post('attendance/check-in-code', [AttendanceController::class, 'checkInWithCode'])->middleware('throttle:10,1');
         Route::get('attendance/mine', [AttendanceController::class, 'mine']);
     });
     Route::middleware('role:teacher,admin')->group(function () {

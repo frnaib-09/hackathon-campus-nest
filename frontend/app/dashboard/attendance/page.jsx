@@ -6,11 +6,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { RoleGate } from "@/components/dashboard/DashboardShell";
+import QrModal from "@/components/dashboard/QrModal";
 import { tokenFrom } from "@/components/dashboard/QrScanner";
 import { Alert, Button, Card, CardTitle, Empty, Field, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/dashboard/ui";
 import { api, readApiError } from "@/lib/api";
 import { fmtDateTime, fmtRange, fmtTime } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
+import { NO_SHOW_MINUTES } from "@/lib/rooms";
 
 /** Current time, refreshed every 30 s (keeps render pure). */
 function useNow() {
@@ -43,21 +45,25 @@ function StudentCheckIn() {
   const history = useLoad("/attendance/mine");
 
   async function checkIn(raw) {
-    const token = tokenFrom(raw);
-    if (!token) {
-      setResult({ tone: "error", text: "That QR code isn't a Campus Nest room code." });
+    const digits = String(raw).replace(/\s+/g, "");
+    const isCode = /^\d{6}$/.test(digits);
+    const token = isCode ? null : tokenFrom(raw);
+    if (!isCode && !token) {
+      setResult({ tone: "error", text: "Enter the 6-digit code shown under the QR, or scan the QR code." });
       return;
     }
     setBusy(true);
     try {
-      const { data } = await api.post("/attendance/check-in", { token });
+      const { data } = isCode
+        ? await api.post("/attendance/check-in-code", { code: digits })
+        : await api.post("/attendance/check-in", { token });
       setResult({ tone: data.already ? "info" : "success", text: `${data.message} (${data.booking.room?.name}, ${fmtTime(data.booking.start_at)}–${fmtTime(data.booking.end_at)})` });
       setScanning(false);
       setCode("");
       history.reload();
     } catch (err) {
       const { message, fields } = readApiError(err);
-      setResult({ tone: "error", text: fields.token || message });
+      setResult({ tone: "error", text: fields.token || fields.code || message });
     } finally {
       setBusy(false);
     }
@@ -102,16 +108,29 @@ function StudentCheckIn() {
           )}
 
           <form
-            className="mt-5 flex gap-2"
+            className="mt-6 border-t border-navy-100 pt-5"
             onSubmit={(e) => {
               e.preventDefault();
               checkIn(code);
             }}
           >
-            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="…or paste the code / link" className={inputClass} aria-label="Room code" />
-            <Button type="submit" variant="dark" busy={busy} disabled={!code.trim()}>
-              Check in
-            </Button>
+            <p className="text-sm font-semibold text-navy-800">Can&apos;t scan? Enter the 6-digit code</p>
+            <p className="mt-0.5 text-xs text-navy-500">It&apos;s shown under the QR on your teacher&apos;s screen and changes every 5 minutes.</p>
+            <div className="mt-2.5 flex gap-2">
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123 456"
+                maxLength={80}
+                className={`${inputClass} font-mono text-lg tracking-[0.2em]`}
+                aria-label="6-digit check-in code"
+              />
+              <Button type="submit" variant="dark" busy={busy} disabled={!code.trim()}>
+                Check in
+              </Button>
+            </div>
           </form>
         </Card>
 
@@ -134,7 +153,7 @@ function StudentCheckIn() {
                       {a.booking?.room?.name} · {a.booking?.user?.name}
                     </p>
                     <p className="text-navy-400">
-                      Checked in {fmtDateTime(a.checked_in_at)} {a.method === "manual" && "· marked by teacher"}
+                      Checked in {fmtDateTime(a.checked_in_at)} {a.method === "manual" ? "· marked by teacher" : a.method === "code" ? "· with code" : ""}
                     </p>
                   </div>
                 </li>
@@ -153,7 +172,7 @@ function TeacherAttendance() {
   const params = useSearchParams();
   const router = useRouter();
   const selected = Number(params.get("booking")) || null;
-  const sessions = useLoad("/bookings", { status: "approved" });
+  const sessions = useLoad("/bookings", { status: "approved", scope: "teaching" });
   const list = sessions.data?.data ?? [];
   const now = useNow();
   const live = list.filter((b) => new Date(b.start_at) - 15 * 60000 <= now && new Date(b.end_at) > now);
@@ -168,7 +187,7 @@ function TeacherAttendance() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance"
-        text="Show the room's QR code at the start of class. Students who scan it appear here instantly. You can also add someone by student ID."
+        text={`Show the room's QR code at the start of class. Students who scan it appear here instantly. If nobody checks in within ${NO_SHOW_MINUTES} minutes of the start, the booking is cancelled automatically.`}
       />
       {sessions.error && <Alert>{sessions.error}</Alert>}
       {sessions.loading && !sessions.data ? (
@@ -217,7 +236,11 @@ function Section({ title, items, empty, choose }) {
 );
 }
 
+const METHOD_LABEL = { qr: "QR scan", code: "live code", manual: "added by hand" };
+
 function SessionAttendance({ bookingId, onBack }) {
+  const { user } = useAuth();
+  const [showQr, setShowQr] = useState(false);
   const { data, error, loading, reload } = useLoad(`/bookings/${bookingId}/attendance`);
   const [studentId, setStudentId] = useState("");
   const [formError, setFormError] = useState(null);
@@ -234,12 +257,12 @@ function SessionAttendance({ bookingId, onBack }) {
     return () => clearInterval(t);
   }, [isLive, reload]);
 
-  async function add(e) {
-    e.preventDefault();
+  async function add(e, id = studentId) {
+    e?.preventDefault();
     setBusy(true);
     setFormError(null);
     try {
-      await api.post(`/bookings/${bookingId}/attendance`, { university_id: studentId.trim() });
+      await api.post(`/bookings/${bookingId}/attendance`, { university_id: id.trim() });
       setStudentId("");
       reload();
     } catch (err) {
@@ -278,14 +301,24 @@ function SessionAttendance({ bookingId, onBack }) {
       {loading && !data && <Spinner />}
       {booking && (
         <>
-          <PageHeader title={booking.title} text={`${booking.room?.name} · ${fmtRange(booking.start_at, booking.end_at)}`}>
+          <PageHeader
+            title={booking.title}
+            text={`${booking.room?.name} · ${fmtRange(booking.start_at, booking.end_at)}${booking.batch ? ` · Batch ${booking.batch} (booked by ${booking.user?.name})` : ""}`}
+          >
             <StatusBadge booking={booking} />
+            {isLive && (
+              <Button icon="qr" onClick={() => setShowQr(true)}>
+                Show QR &amp; code
+              </Button>
+            )}
           </PageHeader>
+          <QrModal key={showQr ? booking.room?.id : "closed"} room={showQr ? booking.room : null} onClose={() => setShowQr(false)} />
           {isLive && (
             <Alert tone="info">
               <span className="flex items-center gap-2">
                 <span className="h-2 w-2 animate-ping-soft rounded-full bg-brand-500" />
                 Class is running. Students can scan the QR code for {booking.room?.name} now; this list refreshes every 10 seconds.
+                {items.length === 0 && ` If nobody checks in within ${NO_SHOW_MINUTES} minutes of the start, the booking is cancelled.`}
               </span>
             </Alert>
           )}
@@ -314,7 +347,7 @@ function SessionAttendance({ bookingId, onBack }) {
                         <div className="min-w-0 text-sm">
                           <p className="truncate font-semibold text-navy-900">{a.student.name}</p>
                           <p className="text-navy-500">
-                            {a.student.university_id} · {fmtTime(a.checked_in_at)} · {a.method === "qr" ? "QR scan" : "added by hand"}
+                            {a.student.university_id} · {fmtTime(a.checked_in_at)} · {METHOD_LABEL[a.method] ?? a.method}
                           </p>
                         </div>
                       </div>
@@ -336,6 +369,11 @@ function SessionAttendance({ bookingId, onBack }) {
                   Mark present
                 </Button>
               </form>
+              {isLive && !items.some((a) => a.student.id === user.id) && (
+                <Button variant="outline" className="mt-3 w-full" icon="check" busy={busy} onClick={() => add(null, user.university_id ?? "")}>
+                  Mark me present
+                </Button>
+              )}
               <p className="mt-4 text-xs text-navy-400">For students without a phone. QR code: Rooms &amp; QR codes → {booking.room?.code}.</p>
             </Card>
           </div>

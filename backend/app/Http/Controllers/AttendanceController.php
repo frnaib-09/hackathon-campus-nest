@@ -13,6 +13,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -28,21 +29,65 @@ class AttendanceController extends Controller
     {
         $data = $request->validate(['token' => ['required', 'string', 'max:64']]);
 
+        Booking::releaseNoShows();
+
         $room = Room::where('qr_token', $data['token'])->first();
         if (! $room) {
             throw ValidationException::withMessages(['token' => 'This QR code is not valid. It may have been replaced.']);
         }
 
-        $booking = $room->bookings()->runningNow()->with('room', 'user')->orderBy('start_at')->first();
+        $booking = $room->bookings()->runningNow()->with('room', 'user', 'teacher')->orderBy('start_at')->first();
         if (! $booking) {
             throw ValidationException::withMessages([
                 'token' => "No approved class or session is running in {$room->name} right now.",
             ]);
         }
 
+        return $this->record($booking, $request->user(), 'qr');
+    }
+
+    /**
+     * POST /attendance/check-in-code  {code}  (students)
+     * The 6-digit code under the QR, for when scanning doesn't work. It changes every 5 minutes, so
+     * a code passed to someone who isn't in the room expires almost immediately.
+     */
+    public function checkInWithCode(Request $request): JsonResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'regex:/^\s*\d{3}\s?\d{3}\s*$/']], [
+            'code.regex' => 'Enter the 6-digit code shown under the QR code.',
+        ]);
+        $code = preg_replace('/\s+/', '', $data['code']);
+
+        // 5 wrong codes → locked out of code check-in for 5 minutes (stops guessing 000000–999999).
+        $key = 'checkin-code:'.$request->user()->id;
+        if (RateLimiter::tooManyAttempts($key, 5)) {
+            $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
+            throw ValidationException::withMessages(['code' => "Too many wrong codes. Try again in {$minutes} min, or scan the QR code."]);
+        }
+
+        Booking::releaseNoShows();
+
+        // Only rooms with a session running now can accept a code.
+        $booking = Booking::runningNow()->with('room', 'user', 'teacher')->orderBy('start_at')->get()
+            ->first(fn (Booking $b) => $b->room->acceptsLiveCode($code));
+
+        if (! $booking) {
+            RateLimiter::hit($key, Room::LIVE_CODE_SECONDS);
+            throw ValidationException::withMessages([
+                'code' => 'This code is wrong or has expired. Codes change every 5 minutes; use the one on the screen now.',
+            ]);
+        }
+
+        RateLimiter::clear($key);
+
+        return $this->record($booking, $request->user(), 'code');
+    }
+
+    private function record(Booking $booking, User $user, string $method): JsonResponse
+    {
         $attendance = Attendance::firstOrCreate(
-            ['booking_id' => $booking->id, 'user_id' => $request->user()->id],
-            ['method' => 'qr', 'checked_in_at' => now()],
+            ['booking_id' => $booking->id, 'user_id' => $user->id],
+            ['method' => $method, 'checked_in_at' => now()],
         );
 
         return response()->json([
@@ -70,11 +115,13 @@ class AttendanceController extends Controller
     public function forBooking(Request $request, Booking $booking): JsonResponse
     {
         $this->authorizeManage($request->user(), $booking);
+        Booking::releaseNoShows();
+        $booking->refresh();
 
         $items = $booking->attendances()->with('user')->orderBy('checked_in_at')->get();
 
         return response()->json([
-            'booking' => new BookingResource($booking->load('room')),
+            'booking' => new BookingResource($booking->load('room', 'user', 'teacher')),
             'data' => AttendanceResource::collection($items),
         ]);
     }
@@ -89,7 +136,11 @@ class AttendanceController extends Controller
             abort(422, 'Attendance can only be taken for approved bookings.');
         }
 
-        $student = User::where('university_id', trim($data['university_id']))->where('role', Role::Student)->first();
+        // Any student, or the class's own teacher/booker marking themselves present.
+        $id = trim($data['university_id']);
+        $student = User::where('university_id', $id)
+            ->where(fn ($q) => $q->where('role', Role::Student)->orWhereIn('id', array_filter([$booking->user_id, $booking->teacher_id])))
+            ->first();
         if (! $student) {
             throw ValidationException::withMessages(['university_id' => 'No student found with this ID.']);
         }
@@ -115,6 +166,6 @@ class AttendanceController extends Controller
 
     private function authorizeManage(User $user, Booking $booking): void
     {
-        abort_unless($user->isAdmin() || $booking->user_id === $user->id, 404);
+        abort_unless($user->isAdmin() || $booking->user_id === $user->id || $booking->teacher_id === $user->id, 404);
     }
 }

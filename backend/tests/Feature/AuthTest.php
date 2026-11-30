@@ -28,7 +28,8 @@ class AuthTest extends TestCase
 
     public function test_student_can_register_and_gets_a_token(): void
     {
-        $this->postJson('/api/auth/student/register', $this->registration())
+        $this->postJson('/api/auth/student/register', $this->registration(['batch' => 'cse 52']))
+            ->assertJsonPath('user.batch', 'CSE-52')
             ->assertCreated()
             ->assertJsonPath('user.role', 'student')
             ->assertJsonStructure(['token', 'user' => ['id', 'name', 'email', 'role']]);
@@ -45,7 +46,8 @@ class AuthTest extends TestCase
 
     public function test_student_registration_requires_a_university_id(): void
     {
-        $this->postJson('/api/auth/student/register', $this->registration(['university_id' => '']))
+        $this->postJson('/api/auth/student/register', $this->registration())->assertJsonValidationErrors('batch');
+        $this->postJson('/api/auth/student/register', $this->registration(['university_id' => '', 'batch' => 'CSE-52']))
             ->assertUnprocessable()
             ->assertJsonValidationErrors('university_id');
     }

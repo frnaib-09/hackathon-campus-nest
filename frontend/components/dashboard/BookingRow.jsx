@@ -30,6 +30,16 @@ export default function BookingRow({ booking: b, showUser, children }) {
             </>
           )}
         </p>
+        {(b.teacher || b.batch) && (
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-navy-500">
+            <Icon name="users" className="h-4 w-4 shrink-0 text-navy-400" />
+            {b.teacher && <>Class of {b.teacher.name}</>}
+            {b.teacher && b.batch && <span className="text-navy-300">•</span>}
+            {b.batch && (
+              <span className="rounded-md bg-brand-50 px-1.5 py-0.5 text-xs font-semibold text-brand-700">Batch {b.batch}</span>
+            )}
+          </p>
+        )}
         {showUser && b.user && (
           <p className="mt-0.5 flex items-center gap-1.5 text-sm text-navy-500">
             <Icon name="user" className="h-4 w-4 shrink-0 text-navy-400" />

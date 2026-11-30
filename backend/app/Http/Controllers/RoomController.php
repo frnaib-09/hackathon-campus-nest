@@ -26,6 +26,8 @@ class RoomController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        Booking::releaseNoShows();
+
         $data = $request->validate([
             'min_capacity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'building' => ['nullable', 'string', 'max:255'],
@@ -100,6 +102,8 @@ class RoomController extends Controller
      */
     public function schedule(Request $request, Room $room): JsonResponse
     {
+        Booking::releaseNoShows();
+
         $data = $request->validate([
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after:from'],
@@ -139,6 +143,12 @@ class RoomController extends Controller
             'room' => new RoomResource($room),
             'url' => $url,
             'svg' => (string) QrCode::format('svg')->size(320)->margin(1)->errorCorrection('M')->generate($url),
+            // Shown under the QR on screen (never printed): for students whose camera can't scan.
+            'live_code' => [
+                'code' => $room->liveCode(),
+                'expires_at' => now()->setTimestamp((Room::liveCodeWindow() + 1) * Room::LIVE_CODE_SECONDS)->utc()->toIso8601ZuluString(),
+                'period_seconds' => Room::LIVE_CODE_SECONDS,
+            ],
         ]);
     }
 }

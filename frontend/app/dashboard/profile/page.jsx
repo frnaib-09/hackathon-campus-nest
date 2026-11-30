@@ -56,6 +56,11 @@ function ProfileForm({ user, onSaved }) {
       <Field label="Department" optional error={errors.department}>
         <input name="department" defaultValue={user.department ?? ""} className={inputClass} />
       </Field>
+      {user.role === "student" && (
+        <Field label="Batch" error={errors.batch} hint="e.g. CSE-52. Batchmates see each other's room bookings.">
+          <input name="batch" defaultValue={user.batch ?? ""} className={inputClass} required />
+        </Field>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Email" hint="Can't be changed.">
           <input value={user.email} disabled className={inputClass} />

@@ -72,6 +72,42 @@ class Room extends Model
         return ! $this->conflictingBookings($start, $end, $ignoreId)->exists();
     }
 
+    /** The 6-digit check-in code below the QR changes every this many seconds. */
+    public const LIVE_CODE_SECONDS = 300;
+
+    /** A code from the previous window is still accepted this long after it changes (typing in progress). */
+    public const LIVE_CODE_GRACE_SECONDS = 20;
+
+    /**
+     * 6-digit code for one 5-minute window. Derived (HMAC) from the app key and the room's secret
+     * QR token, so it is never stored, can't be guessed from earlier codes, and changes when the QR
+     * code is regenerated. A code shared with someone outside stops working within 5 minutes.
+     */
+    public function liveCode(?int $window = null): string
+    {
+        $window ??= self::liveCodeWindow();
+        $hash = hash_hmac('sha256', "room:{$this->id}:{$window}", config('app.key').'|'.$this->qr_token);
+
+        return str_pad((string) (hexdec(substr($hash, 0, 12)) % 1_000_000), 6, '0', STR_PAD_LEFT);
+    }
+
+    public static function liveCodeWindow(): int
+    {
+        return intdiv(now()->getTimestamp(), self::LIVE_CODE_SECONDS);
+    }
+
+    /** Does $code match this room right now (current window, or the previous one during the grace period)? */
+    public function acceptsLiveCode(string $code): bool
+    {
+        $window = self::liveCodeWindow();
+        if (hash_equals($this->liveCode($window), $code)) {
+            return true;
+        }
+        $intoWindow = now()->getTimestamp() - $window * self::LIVE_CODE_SECONDS;
+
+        return $intoWindow < self::LIVE_CODE_GRACE_SECONDS && hash_equals($this->liveCode($window - 1), $code);
+    }
+
     /** The URL inside the room's QR code. Opening it on a phone checks the student in. */
     public function checkInUrl(): string
     {

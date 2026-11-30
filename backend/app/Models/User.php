@@ -13,7 +13,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-#[Fillable(['name', 'email', 'password', 'role', 'university_id', 'department'])]
+#[Fillable(['name', 'email', 'password', 'role', 'university_id', 'department', 'batch'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -47,6 +47,20 @@ class User extends Authenticatable
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class);
+    }
+
+    /** Class bookings made for this teacher (usually by a batch's student). */
+    public function teachingBookings(): HasMany
+    {
+        return $this->hasMany(Booking::class, 'teacher_id');
+    }
+
+    /** "cse 52" / "CSE-52 " → "CSE-52", so batchmates always match. */
+    public static function normalizeBatch(?string $batch): ?string
+    {
+        $batch = strtoupper(trim(preg_replace('/[\s_]+/', '-', (string) $batch), '- '));
+
+        return $batch === '' ? null : $batch;
     }
 
     public function attendances(): HasMany

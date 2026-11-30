@@ -18,6 +18,7 @@ class DashboardController extends Controller
 {
     public function __invoke(Request $request): JsonResponse
     {
+        Booking::releaseNoShows();
         $user = $request->user();
 
         return response()->json($user->isAdmin() ? $this->admin() : $this->member($user));
@@ -36,25 +37,41 @@ class DashboardController extends Controller
                 'cancelled' => $mine()->whereIn('status', [BookingStatus::Cancelled, BookingStatus::Rejected])->count(),
             ],
             'upcoming' => BookingResource::collection(
-                $mine()->with('room')->withCount('attendances')
+                $mine()->with('room', 'teacher')->withCount('attendances')
                     ->whereIn('status', BookingStatus::blocking())
                     ->where('end_at', '>', $now)
                     ->orderBy('start_at')->limit(5)->get()
             ),
             'recent' => BookingResource::collection(
-                $mine()->with('room')->latest()->limit(5)->get()
+                $mine()->with('room', 'teacher', 'canceller')->latest()->limit(5)->get()
             ),
         ];
 
         if ($user->role === Role::Student) {
             $data['stats']['check_ins'] = $user->attendances()->count();
+            $data['batch'] = $user->batch;
+            $data['batch_upcoming'] = BookingResource::collection(
+                $user->batch
+                    ? Booking::with('room', 'user', 'teacher')->where('batch', $user->batch)
+                        ->whereIn('status', BookingStatus::blocking())
+                        ->where('end_at', '>', $now)->orderBy('start_at')->limit(6)->get()
+                    : collect()
+            );
             $data['recent_check_ins'] = AttendanceResource::collection(
                 $user->attendances()->with('booking.room', 'booking.user')->latest('checked_in_at')->limit(5)->get()
             );
         } else {
-            $data['stats']['students_checked_in'] = Attendance::whereIn('booking_id', $mine()->select('id'))->count();
+            $teaching = fn () => Booking::where(fn ($q) => $q->where('user_id', $user->id)->orWhere('teacher_id', $user->id));
+            $data['stats']['students_checked_in'] = Attendance::whereIn('booking_id', $teaching()->select('id'))->count();
+            $data['stats']['class_requests'] = $user->teachingBookings()->where('user_id', '!=', $user->id)
+                ->whereIn('status', BookingStatus::blocking())->where('end_at', '>', $now)->count();
             $data['live'] = BookingResource::collection(
-                $mine()->runningNow()->with('room')->withCount('attendances')->get()
+                $teaching()->runningNow()->with('room', 'user', 'teacher')->withCount('attendances')->get()
+            );
+            $data['assigned'] = BookingResource::collection(
+                $user->teachingBookings()->where('user_id', '!=', $user->id)->with('room', 'user', 'teacher')
+                    ->whereIn('status', BookingStatus::blocking())->where('end_at', '>', $now)
+                    ->orderBy('start_at')->limit(5)->get()
             );
         }
 

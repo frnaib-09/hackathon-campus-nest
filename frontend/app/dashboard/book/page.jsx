@@ -7,7 +7,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { RoleGate } from "@/components/dashboard/DashboardShell";
 import { Alert, Button, Card, Empty, Field, PageHeader, Spinner, inputClass } from "@/components/dashboard/ui";
 import { api, readApiError } from "@/lib/api";
-import { FEATURES, FEATURE_LABEL, PURPOSES } from "@/lib/rooms";
+import { FEATURES, FEATURE_LABEL, NO_SHOW_MINUTES, PURPOSES, STATUS } from "@/lib/rooms";
 import { combine, fmtDuration, fmtRange, fmtTime, nextQuarter, toDateInput, toTimeInput } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
 
@@ -157,6 +157,9 @@ function BookingForm() {
           </p>
         )}
       </Card>
+
+      {/* batchmates' bookings: shown before picking a room so the batch doesn't book twice */}
+      {ready && user.role === "student" && <BatchNotice user={user} startAt={startAt} endAt={endAt} />}
 
       {/* rooms that fit */}
       {ready && (
@@ -336,6 +339,8 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const purposes = useMemo(() => PURPOSES.filter((p) => user.role === "teacher" || !p.teacherOnly), [user.role]);
+  const [purpose, setPurpose] = useState(user.role === "teacher" ? "class" : "study_group");
+  const needsTeacher = PURPOSES.find((p) => p.id === purpose)?.needsTeacher;
 
   async function submit(e) {
     e.preventDefault();
@@ -387,7 +392,7 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
           <input name="university_id" defaultValue={user.university_id ?? ""} className={inputClass} aria-invalid={Boolean(errors.university_id)} required />
         </Field>
         <Field label="Purpose" error={errors.purpose}>
-          <select name="purpose" className={inputClass} defaultValue={user.role === "teacher" ? "class" : "study_group"} aria-invalid={Boolean(errors.purpose)}>
+          <select name="purpose" className={inputClass} value={purpose} onChange={(e) => setPurpose(e.target.value)} aria-invalid={Boolean(errors.purpose)}>
             {purposes.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -395,6 +400,24 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
             ))}
           </select>
         </Field>
+        {user.role === "student" && (
+          <Field
+            label="Batch"
+            error={errors.batch}
+            hint={user.batch ? "From your profile. Your teacher sees it on class bookings." : "e.g. CSE-52. It will be saved to your profile."}
+          >
+            <input
+              name="batch"
+              defaultValue={user.batch ?? ""}
+              readOnly={Boolean(user.batch)}
+              placeholder="e.g. CSE-52"
+              className={`${inputClass} ${user.batch ? "bg-navy-50" : ""}`}
+              aria-invalid={Boolean(errors.batch)}
+              required
+            />
+          </Field>
+        )}
+        {needsTeacher && <TeacherPicker user={user} error={errors.teacher_id} startAt={startAt} endAt={endAt} />}
         <Field label="Title" error={errors.title} className="sm:col-span-2" hint="Shown to the admin, e.g. “CSE 321 lecture” or “Robotics club meeting”.">
           <input name="title" maxLength={120} className={inputClass} aria-invalid={Boolean(errors.title)} required />
         </Field>
@@ -410,7 +433,8 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
         <div className="flex flex-col-reverse gap-3 sm:col-span-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="flex items-center gap-2 text-sm text-navy-500">
             <Icon name="shield" className="h-4 w-4 text-brand-500" />
-            An administrator reviews every request. The time is held for you while you wait.
+            An administrator reviews every request. Once approved, someone must check in with the room QR within{" "}
+            {NO_SHOW_MINUTES} minutes of the start, or the booking is cancelled automatically.
           </p>
           <Button type="submit" busy={busy} icon="arrow">
             Send request
@@ -430,7 +454,8 @@ function Success({ booking, onAgain }) {
       <h1 className="mt-5 text-2xl font-extrabold text-navy-900">Request sent</h1>
       <p className="mt-2 text-navy-600">
         <span className="font-semibold">{booking.room?.name}</span> is held for you on {fmtRange(booking.start_at, booking.end_at)}. An
-        administrator will approve or reject it soon. You can follow it in My bookings.
+        administrator will approve or reject it soon. You can follow it in My bookings. Remember: after approval, check in with the
+        room QR within {NO_SHOW_MINUTES} minutes of the start, or the room is released.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         <Button href="/dashboard/bookings" icon="calendar">
@@ -441,5 +466,121 @@ function Success({ booking, onAgain }) {
         </Button>
       </div>
     </Card>
+  );
+}
+
+/** Student: what has my batch already booked? Highlights anything overlapping the chosen time. */
+function BatchNotice({ user, startAt, endAt }) {
+  const { data } = useLoad("/bookings/batch-check", { start: startAt.toISOString(), end: endAt.toISOString() });
+  const [open, setOpen] = useState(false);
+  if (!data) return null;
+
+  if (!data.batch) {
+    return (
+      <Alert tone="info">
+        Add your batch (e.g. CSE-52) in the form below or in your profile to see what your batchmates have already booked.
+      </Alert>
+    );
+  }
+
+  const overlapping = data.overlapping.filter((b) => !b.mine);
+  const others = data.batch_bookings.filter((b) => !b.overlaps && !b.mine);
+  const line = (b) => (
+    <li key={b.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <span className="font-semibold">{b.user?.name}</span>
+      <span>booked</span>
+      <span className="font-semibold">{b.room?.name}</span>
+      <span>· {b.title}</span>
+      <span>· {fmtRange(b.start_at, b.end_at)}</span>
+      <span className="rounded-full bg-white/70 px-2 py-0.5 text-xs font-semibold ring-1 ring-current/20">{STATUS[b.status]?.label}</span>
+    </li>
+  );
+
+  return (
+    <div className="space-y-3">
+      {overlapping.length > 0 ? (
+        <Alert tone="warning">
+          <p className="flex items-center gap-2 font-bold">
+            <Icon name="clash" className="h-4 w-4" />
+            Your batch ({data.batch}) already has {overlapping.length === 1 ? "a booking" : `${overlapping.length} bookings`} at this time
+          </p>
+          <ul className="mt-2 space-y-1 font-normal">{overlapping.map(line)}</ul>
+          <p className="mt-2 font-normal">Check with your batchmates before booking again.</p>
+        </Alert>
+      ) : (
+        <Alert tone="success">
+          <span className="flex items-center gap-2">
+            <Icon name="check" className="h-4 w-4" />
+            Nobody in your batch ({data.batch}) has booked anything at this time.
+          </span>
+        </Alert>
+      )}
+      {others.length > 0 && (
+        <div className="rounded-xl border border-navy-100 bg-white px-4 py-3 text-sm text-navy-700">
+          <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between font-semibold text-navy-900">
+            {others.length} other upcoming booking{others.length === 1 ? "" : "s"} by your batch
+            <Icon name="chevronDown" className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+          {open && <ul className="mt-2 space-y-1.5">{others.map(line)}</ul>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Purpose = class: choose the department, then the teacher whose class it is. */
+function TeacherPicker({ user, error, startAt, endAt }) {
+  const { data } = useLoad("/teachers");
+  const [dept, setDept] = useState(user.department ?? "");
+  const [teacherId, setTeacherId] = useState(user.role === "teacher" ? String(user.id) : "");
+  const teachers = data?.data ?? [];
+  const departments = data?.departments ?? [];
+  const deptKnown = departments.includes(dept);
+  const shown = teachers.filter((t) => !dept || !deptKnown || t.department === dept);
+
+  const check = useLoad(teacherId ? "/bookings/batch-check" : null, {
+    teacher_id: teacherId,
+    start: startAt.toISOString(),
+    end: endAt.toISOString(),
+  });
+  const clashes = check.data?.teacher_classes ?? [];
+
+  return (
+    <div className="grid gap-5 rounded-xl border border-brand-200 bg-brand-50/40 p-4 sm:col-span-2 sm:grid-cols-2">
+      <p className="flex items-center gap-2 text-sm font-semibold text-navy-800 sm:col-span-2">
+        <Icon name="users" className="h-4 w-4 text-brand-600" />
+        Whose class is this? The teacher can see this booking (with your batch) and cancel it if it&apos;s a mistake.
+      </p>
+      <Field label="Department / faculty">
+        <select className={inputClass} value={deptKnown ? dept : ""} onChange={(e) => { setDept(e.target.value); setTeacherId(""); }}>
+          <option value="">All departments</option>
+          {departments.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Teacher" error={error}>
+        <select name="teacher_id" className={inputClass} value={teacherId} onChange={(e) => setTeacherId(e.target.value)} aria-invalid={Boolean(error)} required>
+          <option value="" disabled>
+            {data ? (shown.length ? "Choose a teacher…" : "No teachers in this department") : "Loading teachers…"}
+          </option>
+          {shown.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+              {t.id === user.id ? " (me)" : ""}
+              {!deptKnown || !dept ? ` · ${t.department ?? "No department"}` : ""}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {clashes.length > 0 && (
+        <Alert tone="warning" className="sm:col-span-2">
+          This teacher already has {clashes.length === 1 ? "a class" : `${clashes.length} classes`} booked at this time:{" "}
+          {clashes.map((c) => `${c.title} in ${c.room?.name} (${fmtTime(c.start_at)}–${fmtTime(c.end_at)}${c.batch ? `, batch ${c.batch}` : ""})`).join("; ")}.
+        </Alert>
+      )}
+    </div>
   );
 }

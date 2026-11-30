@@ -18,6 +18,7 @@ class UserResource extends JsonResource
             'role' => $this->role->value,
             'university_id' => $this->university_id,
             'department' => $this->department,
+            'batch' => $this->batch,
             'created_at' => $this->created_at?->toIso8601ZuluString(),
             'bookings_count' => $this->whenCounted('bookings'),
         ];

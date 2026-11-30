@@ -26,9 +26,14 @@ class BookingTest extends TestCase
         $this->room = Room::create(['code' => 'R-1', 'name' => 'Room One', 'type' => 'Seminar room', 'building' => 'Main', 'floor' => 1, 'capacity' => 30, 'features' => ['projector']]);
     }
 
-    private function user(Role $role = Role::Student, string $id = '2024001'): User
+    private function user(Role $role = Role::Student, string $id = '2024001', ?string $batch = 'CSE-52'): User
     {
-        return User::factory()->create(['role' => $role, 'university_id' => $id]);
+        return User::factory()->create([
+            'role' => $role,
+            'university_id' => $id,
+            'batch' => $role === Role::Student ? $batch : null,
+            'department' => $role === Role::Teacher ? 'CSE' : null,
+        ]);
     }
 
     private function payload(array $overrides = []): array
@@ -42,6 +47,7 @@ class BookingTest extends TestCase
             'title' => 'Group study',
             'reason' => 'Preparing for our final exam together.',
             'university_id' => '2024001',
+            'batch' => 'CSE-52',
         ], $overrides);
     }
 
@@ -104,6 +110,9 @@ class BookingTest extends TestCase
         $this->postJson('/api/bookings', $this->payload(['start_at' => '2026-11-30T04:00:00Z']))->assertJsonValidationErrors('start_at');
         $this->postJson('/api/bookings', $this->payload(['end_at' => '2026-12-02T04:05:00Z']))->assertJsonValidationErrors('end_at');
         $this->postJson('/api/bookings', $this->payload(['purpose' => 'exam']))->assertJsonValidationErrors('purpose');
+        $this->postJson('/api/bookings', $this->payload(['purpose' => 'class']))->assertJsonValidationErrors('teacher_id');
+        $this->postJson('/api/bookings', $this->payload(['batch' => 'EEE-50']))->assertJsonValidationErrors('batch');
+        $this->postJson('/api/bookings', $this->payload(['batch' => '']))->assertJsonValidationErrors('batch');
         $this->postJson('/api/bookings', $this->payload(['reason' => 'short']))->assertJsonValidationErrors('reason');
     }
 
@@ -176,7 +185,7 @@ class BookingTest extends TestCase
         $teacher = $this->user(Role::Teacher, 'FAC-1');
         $booking = Booking::create($this->payload([
             'user_id' => $teacher->id, 'status' => BookingStatus::Approved, 'purpose' => 'class',
-            'start_at' => '2026-12-01T05:30:00Z', 'end_at' => '2026-12-01T07:00:00Z',
+            'start_at' => '2026-12-01T05:50:00Z', 'end_at' => '2026-12-01T07:00:00Z',
         ]));
         $student = $this->user(Role::Student, '2024005');
 
@@ -231,5 +240,87 @@ class BookingTest extends TestCase
             $this->getJson('/api/dashboard')->assertOk()->assertJsonStructure(['stats']);
         }
         $this->assertGreaterThanOrEqual(10, Room::count());
+    }
+
+    public function test_student_books_a_class_for_a_teacher_who_can_cancel_it(): void
+    {
+        $teacher = $this->user(Role::Teacher, 'FAC-1');
+        $other = $this->user(Role::Teacher, 'FAC-2');
+        $student = $this->user();
+
+        Sanctum::actingAs($student);
+        $this->getJson('/api/teachers')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('departments.0', 'CSE');
+
+        $id = $this->postJson('/api/bookings', $this->payload(['purpose' => 'class', 'teacher_id' => $teacher->id]))
+            ->assertCreated()
+            ->assertJsonPath('data.batch', 'CSE-52')
+            ->assertJsonPath('data.teacher.id', $teacher->id)
+            ->json('data.id');
+
+        // The teacher sees it with the batch.
+        Sanctum::actingAs($teacher);
+        $this->getJson('/api/bookings?scope=assigned')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.batch', 'CSE-52')
+            ->assertJsonPath('data.0.user.university_id', '2024001');
+
+        // Another teacher can't touch it.
+        Sanctum::actingAs($other);
+        $this->postJson("/api/bookings/{$id}/cancel", ['reason' => 'nope'])->assertNotFound();
+
+        // The class teacher must give a reason, then can cancel.
+        Sanctum::actingAs($teacher);
+        $this->postJson("/api/bookings/{$id}/cancel")->assertJsonValidationErrors('reason');
+        $this->postJson("/api/bookings/{$id}/cancel", ['reason' => 'Wrong day, the class is on Thursday'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'cancelled')
+            ->assertJsonPath('data.auto_cancelled', false);
+    }
+
+    public function test_batchmates_see_existing_bookings(): void
+    {
+        $mate = $this->user(Role::Student, '2024002');
+        Booking::create($this->payload(['user_id' => $mate->id, 'status' => BookingStatus::Approved]));
+        $outsider = $this->user(Role::Student, '2024003', 'EEE-50');
+
+        Sanctum::actingAs($this->user());
+        $this->getJson('/api/bookings/batch-check?start=2026-12-02T05:00:00Z&end=2026-12-02T06:00:00Z')
+            ->assertOk()
+            ->assertJsonPath('batch', 'CSE-52')
+            ->assertJsonCount(1, 'batch_bookings')
+            ->assertJsonCount(1, 'overlapping')
+            ->assertJsonPath('overlapping.0.user.name', $mate->name);
+
+        Sanctum::actingAs($outsider);
+        $this->getJson('/api/bookings/batch-check?start=2026-12-02T05:00:00Z&end=2026-12-02T06:00:00Z')
+            ->assertJsonCount(0, 'batch_bookings');
+    }
+
+    public function test_bookings_without_check_in_are_cancelled_after_20_minutes(): void
+    {
+        $owner = $this->user();
+        $attended = Booking::create($this->payload(['user_id' => $owner->id, 'status' => BookingStatus::Approved,
+            'start_at' => '2026-12-01T05:30:00Z', 'end_at' => '2026-12-01T07:00:00Z']));
+        $noShow = Booking::create($this->payload(['user_id' => $owner->id, 'status' => BookingStatus::Approved, 'room_id' => Room::create(['code' => 'R-9', 'name' => 'Nine', 'type' => 'x', 'building' => 'Main', 'floor' => 1, 'capacity' => 30])->id,
+            'start_at' => '2026-12-01T05:30:00Z', 'end_at' => '2026-12-01T07:00:00Z']));
+        $justStarted = Booking::create($this->payload(['user_id' => $owner->id, 'status' => BookingStatus::Approved, 'room_id' => Room::create(['code' => 'R-8', 'name' => 'Eight', 'type' => 'x', 'building' => 'Main', 'floor' => 1, 'capacity' => 30])->id,
+            'start_at' => '2026-12-01T05:50:00Z', 'end_at' => '2026-12-01T07:00:00Z']));
+        Attendance::create(['booking_id' => $attended->id, 'user_id' => $owner->id, 'checked_in_at' => now()]);
+
+        // 06:00 now: the no-show started 30 min ago, the other one only 10 min ago.
+        $this->artisan('bookings:release-no-shows')->assertSuccessful();
+
+        $this->assertSame(BookingStatus::Approved, $attended->fresh()->status);
+        $this->assertSame(BookingStatus::Approved, $justStarted->fresh()->status);
+        $this->assertSame(BookingStatus::Cancelled, $noShow->fresh()->status);
+        $this->assertTrue($noShow->fresh()->isAutoCancelled());
+
+        // The room is free again for the rest of the time.
+        $this->getJson('/api/rooms?start=2026-12-01T06:15:00Z&end=2026-12-01T06:45:00Z&min_capacity=1')
+            ->assertJsonFragment(['code' => 'R-9', 'available' => true]);
+
+        // And it happens without the scheduler too, on the next request.
+        Carbon::setTestNow('2026-12-01 06:11:00');
+        $this->getJson('/api/rooms');
+        $this->assertSame(BookingStatus::Cancelled, $justStarted->fresh()->status);
     }
 }

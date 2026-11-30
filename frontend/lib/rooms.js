@@ -12,8 +12,9 @@ export const FEATURES = [
 export const FEATURE_LABEL = Object.fromEntries(FEATURES.map((f) => [f.id, f.label]));
 
 // teacherOnly purposes are rejected by the API for students (BookingController::TEACHER_ONLY).
+// needsTeacher: the form asks whose class it is (department → teacher select).
 export const PURPOSES = [
-  { id: "class", label: "Class / lecture", teacherOnly: true },
+  { id: "class", label: "Class / lecture", needsTeacher: true },
   { id: "lab", label: "Lab session", teacherOnly: true },
   { id: "exam", label: "Exam", teacherOnly: true },
   { id: "meeting", label: "Meeting" },
@@ -29,8 +30,13 @@ export const STATUS = {
   approved: { label: "Approved", className: "bg-emerald-50 text-emerald-800 ring-emerald-200", icon: "check" },
   rejected: { label: "Rejected", className: "bg-red-50 text-red-700 ring-red-200", icon: "x" },
   cancelled: { label: "Cancelled", className: "bg-navy-100 text-navy-600 ring-navy-200", icon: "x" },
+  no_show: { label: "Auto-cancelled (no check-in)", className: "bg-navy-100 text-navy-600 ring-navy-200", icon: "clock" },
   completed: { label: "Completed", className: "bg-navy-50 text-navy-600 ring-navy-200", icon: "check" },
 };
 
-/** Approved bookings that already ended show as "completed". */
-export const displayStatus = (b) => (b.status === "approved" && b.has_ended ? "completed" : b.status);
+/** Approved bookings that already ended show as "completed"; no-shows get their own label. */
+export const displayStatus = (b) =>
+  b.status === "approved" && b.has_ended ? "completed" : b.status === "cancelled" && b.auto_cancelled ? "no_show" : b.status;
+
+/** Minutes after the start an approved booking waits for a check-in before it's cancelled (Booking::NO_SHOW_MINUTES). */
+export const NO_SHOW_MINUTES = 20;

@@ -271,6 +271,16 @@ export default function AuthForm({ role, mode }) {
                 <Field label="Department" name="department" optional error={errors.department} placeholder="e.g. CSE" />
               </div>
             )}
+            {!isLogin && role === "student" && (
+              <Field
+                label="Batch"
+                name="batch"
+                required
+                error={errors.batch}
+                placeholder="e.g. CSE-52"
+                hint="Teachers see your batch on class bookings, and batchmates see each other's bookings."
+              />
+            )}
             <Field
               label="Email"
               name="email"

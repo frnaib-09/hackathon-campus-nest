@@ -19,6 +19,8 @@ class BookingController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        Booking::releaseNoShows();
+
         $data = $request->validate([
             'status' => ['nullable', Rule::enum(BookingStatus::class)],
             'room_id' => ['nullable', 'integer'],
@@ -29,7 +31,7 @@ class BookingController extends Controller
         ]);
 
         $bookings = Booking::query()
-            ->with('room', 'user', 'reviewer')
+            ->with('room', 'user', 'reviewer', 'teacher', 'canceller')
             ->withCount('attendances')
             ->when($data['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when($data['room_id'] ?? null, fn ($q, $r) => $q->where('room_id', $r))
@@ -39,6 +41,7 @@ class BookingController extends Controller
             ->when(($data['when'] ?? null) === 'past', fn ($q) => $q->where('end_at', '<=', now()->utc()))
             ->when($data['q'] ?? null, fn ($q, $s) => $q->where(fn ($w) => $w
                 ->where('title', 'like', "%{$s}%")
+                ->orWhere('batch', 'like', "%{$s}%")
                 ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$s}%")->orWhere('university_id', 'like', "%{$s}%"))
                 ->orWhereHas('room', fn ($r) => $r->where('name', 'like', "%{$s}%")->orWhere('code', 'like', "%{$s}%"))))
             // Pending first (oldest request first), then everything else newest first.
@@ -116,6 +119,7 @@ class BookingController extends Controller
             'status' => BookingStatus::Cancelled,
             'cancel_reason' => $data['reason'],
             'cancelled_at' => now(),
+            'cancelled_by' => $request->user()->id,
             'reviewed_by' => $request->user()->id,
             'reviewed_at' => now(),
         ]);
@@ -125,7 +129,7 @@ class BookingController extends Controller
 
     private function respond(Booking $booking, string $message): JsonResponse
     {
-        return (new BookingResource($booking->load('room', 'user', 'reviewer')))
+        return (new BookingResource($booking->load('room', 'user', 'reviewer', 'teacher', 'canceller')))
             ->additional(['message' => $message])
             ->response();
     }
