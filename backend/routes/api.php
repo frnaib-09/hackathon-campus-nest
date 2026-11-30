@@ -75,6 +75,7 @@ Route::middleware(['auth:sanctum', 'approved'])->group(function () {
 
     Route::prefix('admin')->middleware('role:admin')->group(function () {
         Route::get('rooms', [Admin\RoomController::class, 'index']);
+        Route::get('rooms/options', [Admin\RoomController::class, 'options']);
         Route::post('rooms', [Admin\RoomController::class, 'store']);
         Route::put('rooms/{room}', [Admin\RoomController::class, 'update']);
         Route::delete('rooms/{room}', [Admin\RoomController::class, 'destroy']);

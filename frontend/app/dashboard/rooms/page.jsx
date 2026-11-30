@@ -205,6 +205,8 @@ function RoomForm({ room, onSaved, onCancel }) {
   const [features, setFeatures] = useState(room.features ?? []);
   const [coords, setCoords] = useState({ latitude: room.latitude ?? "", longitude: room.longitude ?? "" });
   const [locating, setLocating] = useState(null); // null | "busy" | error text
+  // Room types and buildings for the dropdowns (GET /admin/rooms/options).
+  const { data: options, error: optionsError, loading: optionsLoading } = useLoad("/admin/rooms/options");
 
   // Fill the room's position from this device's GPS (stand in the room and press the button).
   async function useMyLocation() {
@@ -255,16 +257,30 @@ function RoomForm({ room, onSaved, onCancel }) {
       <Field label="Name" required error={errors.name}>
         <input name="name" defaultValue={room.name} className={inputClass} required aria-invalid={Boolean(errors.name)} />
       </Field>
+      {optionsError && <Alert className="sm:col-span-2">{optionsError}</Alert>}
       <Field label="Type" required error={errors.type}>
-        <input name="type" defaultValue={room.type} list="room-types" placeholder="e.g. Lecture hall" className={inputClass} required />
-        <datalist id="room-types">
-          {["Classroom", "Lecture hall", "Seminar room", "Laboratory", "Computer lab", "Meeting room", "Group study", "Studio", "Auditorium"].map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
+        <SelectOrNew
+          name="type"
+          initial={room.type}
+          options={options?.types ?? FALLBACK_TYPES}
+          loading={optionsLoading}
+          placeholder="Choose a room type"
+          newLabel="+ Add a new type…"
+          newPlaceholder="e.g. Lecture hall"
+          invalid={Boolean(errors.type)}
+        />
       </Field>
       <Field label="Building" required error={errors.building}>
-        <input name="building" defaultValue={room.building} className={inputClass} required />
+        <SelectOrNew
+          name="building"
+          initial={room.building}
+          options={options?.buildings ?? []}
+          loading={optionsLoading}
+          placeholder="Choose a building"
+          newLabel="+ Add a new building…"
+          newPlaceholder="e.g. Science Block"
+          invalid={Boolean(errors.building)}
+        />
       </Field>
       <Field label="Floor" required error={errors.floor}>
         <input name="floor" type="number" defaultValue={room.floor ?? 0} className={inputClass} required />
@@ -343,6 +359,75 @@ function RoomForm({ room, onSaved, onCancel }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+// Used only if the options request fails, so the type dropdown is never empty.
+const FALLBACK_TYPES = ["Classroom", "Lecture hall", "Seminar room", "Laboratory", "Computer lab", "Meeting room", "Group study", "Studio", "Auditorium"];
+const NEW = "__new__";
+
+/**
+ * A dropdown of existing values plus "Add new…", which swaps in a text box.
+ * The submitted value always goes out under `name`, so the form's FormData stays the same.
+ */
+function SelectOrNew({ name, initial, options, loading, placeholder, newLabel, newPlaceholder, invalid }) {
+  const [value, setValue] = useState(initial ?? "");
+  const [custom, setCustom] = useState(false);
+  // Keep the room's current value selectable even if it isn't in the list.
+  const list = value && !custom && !options.includes(value) ? [...options, value] : options;
+
+  if (custom) {
+    return (
+      <div className="flex gap-2">
+        <input
+          name={name}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={newPlaceholder}
+          className={inputClass}
+          aria-invalid={invalid}
+          autoFocus
+          required
+        />
+        <Button
+          variant="outline"
+          onClick={() => {
+            setCustom(false);
+            setValue(initial ?? "");
+          }}
+        >
+          List
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <select
+      name={name}
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === NEW) {
+          setCustom(true);
+          setValue("");
+        } else {
+          setValue(e.target.value);
+        }
+      }}
+      className={inputClass}
+      aria-invalid={invalid}
+      required
+    >
+      <option value="" disabled>
+        {loading && options.length === 0 ? "Loading…" : placeholder}
+      </option>
+      {list.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+      <option value={NEW}>{newLabel}</option>
+    </select>
   );
 }
 

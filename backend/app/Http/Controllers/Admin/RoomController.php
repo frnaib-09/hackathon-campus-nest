@@ -28,6 +28,25 @@ class RoomController extends Controller
         );
     }
 
+    /** Common room types offered even before any room uses them. */
+    public const DEFAULT_TYPES = ['Classroom', 'Lecture hall', 'Seminar room', 'Laboratory', 'Computer lab', 'Meeting room', 'Group study', 'Studio', 'Auditorium'];
+
+    /** Choices for the add/edit room form: room types, buildings and features. */
+    public function options(): JsonResponse
+    {
+        $distinct = fn (string $column) => Room::query()->whereNotNull($column)->where($column, '!=', '')
+            ->distinct()->orderBy($column)->pluck($column)->all();
+
+        $types = array_values(array_unique(array_merge(self::DEFAULT_TYPES, $distinct('type'))));
+        sort($types, SORT_NATURAL | SORT_FLAG_CASE);
+
+        return response()->json([
+            'types' => $types,
+            'buildings' => $distinct('building'),
+            'features' => Room::FEATURES,
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $room = Room::create($this->validated($request));
