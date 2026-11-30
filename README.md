@@ -1,6 +1,6 @@
 # Campus Nest Booking — University Room Booking System
 
-**WebFusion 2026 Hackathon · Team Null Pointer**
+**WebFusion 2026 Hackathon · Team Next Blade**
 
 Students and teachers find and request classrooms, labs and seminar rooms. An admin approves or rejects every request. The server refuses double bookings, and a QR code in each room handles attendance.
 

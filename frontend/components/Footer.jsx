@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Icon from "./Icon";
 
-const DEVELOPER = { name: "Null Pointer", url: "https://foyjurrafee.rf.gd/" };
+const DEVELOPER = { name: "Next Blade", url: "https://foyjurrafee.rf.gd/" };
 
 const COLUMNS = [
   {
