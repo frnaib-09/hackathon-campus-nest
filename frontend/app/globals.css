@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+/* Brand palette from public/images/logo.png
+   navy-900 = logo navy (#002048) · brand-500 = logo orange (#f87800) */
+@theme {
+  --color-navy-50: #f3f6fb;
+  --color-navy-100: #e3e9f4;
+  --color-navy-200: #c4d0e6;
+  --color-navy-300: #94a8cc;
+  --color-navy-400: #5f7aab;
+  --color-navy-500: #3a5a8f;
+  --color-navy-600: #234476;
+  --color-navy-700: #133562;
+  --color-navy-800: #072a55;
+  --color-navy-900: #002048;
+  --color-navy-950: #00142f;
+
+  --color-brand-50: #fff7ed;
+  --color-brand-100: #ffecd4;
+  --color-brand-200: #ffd4a3;
+  --color-brand-300: #ffb566;
+  --color-brand-400: #fd962b;
+  --color-brand-500: #f87800;
+  --color-brand-600: #d96200;
+  --color-brand-700: #b34d03;
+
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-float-late: float 7s ease-in-out 1.2s infinite;
+  --animate-marquee: marquee 45s linear infinite;
+  --animate-rise: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-ping-soft: ping-soft 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  --animate-grow: grow 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  /* "backwards" (not "both") so the finished animation doesn't pin transform and block hover lifts */
+  --animate-enter: enter 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
+  }
+  @keyframes marquee {
+    to { transform: translateX(-50%); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes ping-soft {
+    75%, 100% { transform: scale(2.2); opacity: 0; }
+  }
+  @keyframes enter {
+    from { opacity: 0; transform: scale(0.96); }
+  }
+  @keyframes grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: light;
+}
+
+body {
+  background: #ffffff;
+  color: var(--color-navy-900);
+}
+
+section[id] {
+  scroll-margin-top: 6.5rem;
+}
+
+::selection {
+  background: var(--color-brand-200);
+  color: var(--color-navy-900);
+}
+
+/* Dotted pattern used behind the hero */
+.bg-dots {
+  background-image: radial-gradient(rgb(0 32 72 / 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Scroll reveal, toggled by components/Reveal.jsx. Opacity + movement only, so text never looks blurry. */
+[data-reveal] {
+  opacity: 0;
+  transition:
+    opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1),
+    transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+[data-reveal="up"] { transform: translateY(32px); }
+[data-reveal="left"] { transform: translateX(-40px); }
+[data-reveal="right"] { transform: translateX(40px); }
+[data-reveal="scale"] { transform: scale(0.95); }
+[data-reveal][data-shown="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  [data-reveal] { opacity: 1; transform: none; }
+}
