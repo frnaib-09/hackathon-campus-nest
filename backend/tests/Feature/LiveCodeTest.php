@@ -55,7 +55,7 @@ class LiveCodeTest extends TestCase
         Sanctum::actingAs($this->student);
         $code = $this->room->liveCode();
 
-        $this->postJson('/api/attendance/check-in-code', ['code' => substr($code, 0, 3).' '.substr($code, 3)])
+        $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => substr($code, 0, 3).' '.substr($code, 3)])
             ->assertCreated()
             ->assertJsonPath('booking.title', 'CSE 101');
 
@@ -74,7 +74,7 @@ class LiveCodeTest extends TestCase
         // 06:06 — a latecomer trying a code a friend sent them earlier.
         Carbon::setTestNow('2026-12-01 06:06:00');
         Sanctum::actingAs($this->student);
-        $this->postJson('/api/attendance/check-in-code', ['code' => $old])->assertJsonValidationErrors('code');
+        $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => $old])->assertJsonValidationErrors('code');
         $this->assertSame(0, Attendance::count());
     }
 
@@ -93,7 +93,7 @@ class LiveCodeTest extends TestCase
         $idle = Room::create(['code' => 'R-3', 'name' => 'Idle', 'type' => 'Hall', 'building' => 'Main', 'floor' => 1, 'capacity' => 50]);
         Sanctum::actingAs($this->student);
 
-        $this->postJson('/api/attendance/check-in-code', ['code' => $idle->liveCode()])->assertJsonValidationErrors('code');
+        $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => $idle->liveCode()])->assertJsonValidationErrors('code');
     }
 
     public function test_guessing_is_locked_after_five_wrong_codes(): void
@@ -103,16 +103,16 @@ class LiveCodeTest extends TestCase
         $wrong = str_pad((string) (((int) $right + 1) % 1_000_000), 6, '0', STR_PAD_LEFT);
 
         for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/api/attendance/check-in-code', ['code' => $wrong])->assertJsonValidationErrors('code');
+            $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => $wrong])->assertJsonValidationErrors('code');
         }
 
-        $this->postJson('/api/attendance/check-in-code', ['code' => $right])
+        $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => $right])
             ->assertJsonValidationErrors('code')
             ->assertJsonPath('errors.code.0', fn ($m) => str_contains($m, 'Too many wrong codes'));
     }
 
     public function test_teachers_cannot_use_the_code_endpoint(): void
     {
-        $this->postJson('/api/attendance/check-in-code', ['code' => $this->room->liveCode()])->assertForbidden();
+        $this->postJson('/api/attendance/check-in-code', ['device_id' => 'phone-1', 'code' => $this->room->liveCode()])->assertForbidden();
     }
 }

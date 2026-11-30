@@ -10,6 +10,7 @@ use App\Models\Attendance;
 use App\Models\Booking;
 use App\Models\Room;
 use App\Models\User;
+use App\Models\WaitlistEntry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -78,6 +79,43 @@ class DashboardController extends Controller
         return $data;
     }
 
+    /**
+     * What the no-show policy achieved: bookings auto-cancelled, rooms given to the waitlist, and
+     * room-hours saved (the summed length of every released booking), plus a 14-day trend.
+     */
+    private function impact(): array
+    {
+        $noShows = Booking::query()
+            ->where('status', BookingStatus::Cancelled->value)
+            ->whereNull('cancelled_by')
+            ->where('cancel_reason', 'like', Booking::NO_SHOW_PREFIX.'%')
+            ->get(['id', 'start_at', 'end_at', 'cancelled_at']);
+
+        $hours = fn ($rows) => round($rows->sum(fn (Booking $b) => $b->start_at->diffInMinutes($b->end_at)) / 60, 1);
+
+        $since = now()->utc()->startOfDay()->subDays(13);
+        $trend = collect(range(0, 13))->map(function (int $i) use ($since, $noShows, $hours) {
+            $day = $since->copy()->addDays($i);
+            $rows = $noShows->filter(fn (Booking $b) => ($b->cancelled_at ?? $b->start_at)->isSameDay($day));
+
+            return ['date' => $day->toDateString(), 'no_shows' => $rows->count(), 'hours' => $hours($rows)];
+        });
+
+        $approvedPast = Booking::where('status', BookingStatus::Approved->value)->where('start_at', '<=', now()->utc());
+
+        return [
+            'total_bookings' => Booking::count(),
+            'no_shows' => $noShows->count(),
+            'released_to_waitlist' => WaitlistEntry::where('status', WaitlistEntry::BOOKED)->whereNotNull('released_from_booking_id')->count(),
+            'waiting' => WaitlistEntry::where('status', WaitlistEntry::WAITING)->count(),
+            'room_hours_saved' => $hours($noShows),
+            'checked_in_sessions' => (clone $approvedPast)->whereNotNull('checked_in_at')->count(),
+            'started_sessions' => (clone $approvedPast)->count(),
+            'no_show_minutes' => Booking::noShowMinutes(),
+            'trend' => $trend,
+        ];
+    }
+
     private function admin(): array
     {
         $now = now()->utc();
@@ -97,6 +135,7 @@ class DashboardController extends Controller
                 'teachers' => User::where('role', Role::Teacher)->count(),
                 'check_ins' => Attendance::count(),
             ],
+            'impact' => $this->impact(),
             'by_status' => collect(BookingStatus::cases())->mapWithKeys(fn ($s) => [$s->value => (int) ($byStatus[$s->value] ?? 0)]),
             'top_rooms' => Room::withCount(['bookings' => fn ($q) => $q->where('status', BookingStatus::Approved)])
                 ->orderByDesc('bookings_count')->limit(5)->get()

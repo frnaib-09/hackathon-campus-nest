@@ -50,14 +50,14 @@ function ProfileForm({ user, onSaved }) {
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
-      <Field label="Full name" error={errors.name}>
+      <Field label="Full name" required error={errors.name}>
         <input name="name" defaultValue={user.name} className={inputClass} required />
       </Field>
       <Field label="Department" optional error={errors.department}>
         <input name="department" defaultValue={user.department ?? ""} className={inputClass} />
       </Field>
       {user.role === "student" && (
-        <Field label="Batch" error={errors.batch} hint="e.g. CSE-52. Batchmates see each other's room bookings.">
+        <Field label="Batch" required error={errors.batch} hint="e.g. CSE-52. Batchmates see each other's room bookings.">
           <input name="batch" defaultValue={user.batch ?? ""} className={inputClass} required />
         </Field>
       )}
@@ -103,13 +103,13 @@ function PasswordForm() {
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
-      <Field label="Current password" error={errors.current_password}>
+      <Field label="Current password" required error={errors.current_password}>
         <input name="current_password" type="password" autoComplete="current-password" className={inputClass} required />
       </Field>
-      <Field label="New password" error={errors.password} hint="At least 8 characters.">
+      <Field label="New password" required error={errors.password} hint="At least 8 characters.">
         <input name="password" type="password" autoComplete="new-password" className={inputClass} required />
       </Field>
-      <Field label="Confirm new password" error={errors.password_confirmation}>
+      <Field label="Confirm new password" required error={errors.password_confirmation}>
         <input name="password_confirmation" type="password" autoComplete="new-password" className={inputClass} required />
       </Field>
       <Button type="submit" variant="dark" busy={busy}>

@@ -5,8 +5,10 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RoomController;
+use App\Http\Controllers\WaitlistController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('auth')->group(function () {
@@ -32,6 +34,10 @@ Route::middleware('throttle:120,1')->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('dashboard', DashboardController::class);
+    Route::get('notifications', [NotificationController::class, 'index']);
+    Route::post('notifications/read', [NotificationController::class, 'readAll']);
+    // Booking owner / class teacher / admin confirms the session is happening (room check-in).
+    Route::post('bookings/{booking}/start', [AttendanceController::class, 'start']);
     Route::patch('profile', [ProfileController::class, 'update']);
     Route::put('profile/password', [ProfileController::class, 'password'])->middleware('throttle:6,1');
 
@@ -39,6 +45,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:student,teacher')->group(function () {
         Route::get('teachers', [BookingController::class, 'teachers']);
         Route::get('bookings/batch-check', [BookingController::class, 'batchCheck']);
+        Route::get('bookings/right-size', [BookingController::class, 'rightSize']);
+        Route::get('waitlist', [WaitlistController::class, 'index']);
+        Route::post('waitlist', [WaitlistController::class, 'store'])->middleware('throttle:20,1');
+        Route::delete('waitlist/{entry}', [WaitlistController::class, 'destroy']);
         Route::get('bookings', [BookingController::class, 'index']);
         Route::post('bookings', [BookingController::class, 'store'])->middleware('throttle:20,1');
         Route::get('bookings/{booking}', [BookingController::class, 'show']);
@@ -53,6 +63,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
     Route::middleware('role:teacher,admin')->group(function () {
         Route::get('rooms/{room}/qr', [RoomController::class, 'qr']);
+        Route::get('bookings/{booking}/qr', [AttendanceController::class, 'bookingQr']);
         Route::get('bookings/{booking}/attendance', [AttendanceController::class, 'forBooking']);
         Route::post('bookings/{booking}/attendance', [AttendanceController::class, 'mark']);
         Route::delete('attendance/{attendance}', [AttendanceController::class, 'destroy']);
@@ -71,5 +82,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('bookings/{booking}/cancel', [Admin\BookingController::class, 'cancel']);
 
         Route::get('users', [Admin\UserController::class, 'index']);
+        Route::post('users/{user}/reset-device', [Admin\UserController::class, 'resetDevice']);
     });
 });

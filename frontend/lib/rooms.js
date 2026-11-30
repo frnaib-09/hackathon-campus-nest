@@ -38,5 +38,5 @@ export const STATUS = {
 export const displayStatus = (b) =>
   b.status === "approved" && b.has_ended ? "completed" : b.status === "cancelled" && b.auto_cancelled ? "no_show" : b.status;
 
-/** Minutes after the start an approved booking waits for a check-in before it's cancelled (Booking::NO_SHOW_MINUTES). */
-export const NO_SHOW_MINUTES = 20;
+/** Minutes after the start an approved booking waits for a check-in before it is cancelled (API: ATTENDANCE_NO_SHOW_MINUTES). */
+export const NO_SHOW_MINUTES = Number(process.env.NEXT_PUBLIC_NO_SHOW_MINUTES) || 15;

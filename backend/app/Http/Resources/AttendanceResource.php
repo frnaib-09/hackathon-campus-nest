@@ -14,6 +14,8 @@ class AttendanceResource extends JsonResource
         return [
             'id' => $this->id,
             'method' => $this->method,
+            'source' => $this->source(),
+            'distance_meters' => $this->distance_meters,
             'checked_in_at' => $this->checked_in_at?->toIso8601ZuluString(),
             'student' => new UserResource($this->whenLoaded('user')),
             'booking' => new BookingResource($this->whenLoaded('booking')),

@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
-#[Fillable(['code', 'name', 'type', 'building', 'floor', 'capacity', 'features', 'description', 'is_active'])]
+#[Fillable(['code', 'name', 'type', 'building', 'floor', 'latitude', 'longitude', 'radius_meters', 'capacity', 'features', 'description', 'is_active'])]
 #[Hidden(['qr_token'])]
 class Room extends Model
 {
@@ -36,7 +36,32 @@ class Room extends Model
             'is_active' => 'boolean',
             'floor' => 'integer',
             'capacity' => 'integer',
+            'latitude' => 'float',
+            'longitude' => 'float',
+            'radius_meters' => 'integer',
         ];
+    }
+
+    public function hasLocation(): bool
+    {
+        return $this->latitude !== null && $this->longitude !== null;
+    }
+
+    /** Allowed distance for check-in, in metres. */
+    public function radius(): int
+    {
+        return $this->radius_meters ?: (int) config('attendance.default_radius_meters', 50);
+    }
+
+    /** Great-circle distance in metres from this room to a point (Haversine formula). */
+    public function distanceTo(float $lat, float $lng): float
+    {
+        $earth = 6_371_000; // mean Earth radius, metres
+        $dLat = deg2rad($lat - $this->latitude);
+        $dLng = deg2rad($lng - $this->longitude);
+        $a = sin($dLat / 2) ** 2 + cos(deg2rad($this->latitude)) * cos(deg2rad($lat)) * sin($dLng / 2) ** 2;
+
+        return 2 * $earth * asin(min(1.0, sqrt($a)));
     }
 
     public function bookings(): HasMany

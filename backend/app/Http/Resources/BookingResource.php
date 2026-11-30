@@ -39,6 +39,7 @@ class BookingResource extends JsonResource
             'cancel_reason' => $this->cancel_reason,
             'cancelled_by' => $this->whenLoaded('canceller', fn () => $this->canceller?->name),
             'auto_cancelled' => $this->isAutoCancelled(),
+            'checked_in_at' => $this->checked_in_at?->toIso8601ZuluString(),
             'cancelled_at' => $this->cancelled_at?->toIso8601ZuluString(),
             'attendance_count' => $this->whenCounted('attendances'),
             'created_at' => $this->created_at?->toIso8601ZuluString(),

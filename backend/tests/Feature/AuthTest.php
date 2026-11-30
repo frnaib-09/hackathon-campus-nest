@@ -74,7 +74,7 @@ class AuthTest extends TestCase
             $this->assertTrue(Hash::check($account['password'], $user->password));
 
             $role = $account['role']->value;
-            $this->postJson("/api/auth/{$role}/login", ['email' => $account['email'], 'password' => $account['password']])
+            $this->postJson("/api/auth/{$role}/login", ['email' => $account['email'], 'password' => $account['password'], 'device_id' => "device-{$role}"])
                 ->assertOk()
                 ->assertJsonPath('user.role', $role);
         }
@@ -115,7 +115,7 @@ class AuthTest extends TestCase
     public function test_me_and_logout_use_the_token(): void
     {
         User::factory()->create(['email' => 'kid@uni.edu']);
-        $token = $this->postJson('/api/auth/student/login', ['email' => 'kid@uni.edu', 'password' => 'password'])
+        $token = $this->postJson('/api/auth/student/login', ['email' => 'kid@uni.edu', 'password' => 'password', 'device_id' => 'phone-1'])
             ->json('token');
 
         $this->withToken($token)->getJson('/api/auth/me')

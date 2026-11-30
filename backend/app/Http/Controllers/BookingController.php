@@ -68,6 +68,60 @@ class BookingController extends Controller
 
         /** @var User $user */
         $user = $request->user();
+        [$data, $start, $end, $room, $teacherId, $batch] = $this->validateBooking($request, $user);
+
+        // Check + insert inside one transaction with the room row locked, so two requests for
+        // the same room and time can't both pass the overlap check.
+        $result = DB::transaction(function () use ($room, $start, $end, $data, $user, $teacherId, $batch) {
+            Room::whereKey($room->id)->lockForUpdate()->first();
+
+            $conflicts = $room->conflictingBookings($start, $end)->orderBy('start_at')->get(['start_at', 'end_at', 'status']);
+            if ($conflicts->isNotEmpty()) {
+                return $conflicts;
+            }
+
+            return Booking::create([
+                'room_id' => $room->id,
+                'user_id' => $user->id,
+                'teacher_id' => $teacherId,
+                'batch' => $batch,
+                'start_at' => $start,
+                'end_at' => $end,
+                'attendees' => $data['attendees'],
+                'purpose' => $data['purpose'],
+                'title' => trim($data['title']),
+                'reason' => trim($data['reason']),
+                'course_code' => $data['course_code'] ?? null,
+                'contact_phone' => $data['contact_phone'] ?? null,
+                'status' => BookingStatus::Pending,
+            ]);
+        });
+
+        if (! $result instanceof Booking) {
+            return response()->json([
+                'message' => "{$room->name} is already booked during part of this time. Please choose another time or room, or join the waitlist.",
+                'waitlist' => true,
+                'conflicts' => $result->map(fn (Booking $b) => [
+                    'start_at' => $b->start_at->toIso8601ZuluString(),
+                    'end_at' => $b->end_at->toIso8601ZuluString(),
+                    'status' => $b->status->value,
+                ]),
+            ], 409);
+        }
+
+        return (new BookingResource($result->load('room', 'teacher')))
+            ->additional(['message' => 'Booking request sent. An administrator will review it soon.'])
+            ->response()
+            ->setStatusCode(201);
+    }
+
+    /**
+     * Validates the booking form (also used for waitlist requests).
+     *
+     * @return array{0: array, 1: Carbon, 2: Carbon, 3: Room, 4: ?int, 5: ?string}
+     */
+    public function validateBooking(Request $request, User $user): array
+    {
         $isStudent = $user->role === Role::Student;
 
         $data = $request->validate([
@@ -139,48 +193,42 @@ class BookingController extends Controller
             $user->update(['batch' => $batch]);
         }
 
-        // Check + insert inside one transaction with the room row locked, so two requests for
-        // the same room and time can't both pass the overlap check.
-        $result = DB::transaction(function () use ($room, $start, $end, $data, $user, $teacherId, $batch) {
-            Room::whereKey($room->id)->lockForUpdate()->first();
+        return [$data, $start, $end, $room, $teacherId, $batch];
+    }
 
-            $conflicts = $room->conflictingBookings($start, $end)->orderBy('start_at')->get(['start_at', 'end_at', 'status']);
-            if ($conflicts->isNotEmpty()) {
-                return $conflicts;
-            }
+    /**
+     * GET /bookings/right-size  (teachers)
+     * How many people actually turned up to this teacher's past sessions, so the booking form can
+     * suggest a smaller room when the usual one is mostly empty.
+     */
+    public function rightSize(Request $request): JsonResponse
+    {
+        $user = $request->user();
 
-            return Booking::create([
-                'room_id' => $room->id,
-                'user_id' => $user->id,
-                'teacher_id' => $teacherId,
-                'batch' => $batch,
-                'start_at' => $start,
-                'end_at' => $end,
-                'attendees' => $data['attendees'],
-                'purpose' => $data['purpose'],
-                'title' => trim($data['title']),
-                'reason' => trim($data['reason']),
-                'course_code' => $data['course_code'] ?? null,
-                'contact_phone' => $data['contact_phone'] ?? null,
-                'status' => BookingStatus::Pending,
-            ]);
-        });
+        $past = Booking::query()
+            ->where(fn ($q) => $q->where('user_id', $user->id)->orWhere('teacher_id', $user->id))
+            ->where('status', BookingStatus::Approved->value)
+            ->where('end_at', '<=', now()->utc())
+            ->whereHas('attendances')
+            ->with('room:id,capacity')
+            ->withCount('attendances')
+            ->latest('start_at')
+            ->limit(20)
+            ->get();
 
-        if (! $result instanceof Booking) {
-            return response()->json([
-                'message' => "{$room->name} is already booked during part of this time. Please choose another time or room.",
-                'conflicts' => $result->map(fn (Booking $b) => [
-                    'start_at' => $b->start_at->toIso8601ZuluString(),
-                    'end_at' => $b->end_at->toIso8601ZuluString(),
-                    'status' => $b->status->value,
-                ]),
-            ], 409);
+        if ($past->isEmpty()) {
+            return response()->json(['sessions' => 0, 'avg_present' => null, 'avg_capacity' => null, 'avg_fill' => null]);
         }
 
-        return (new BookingResource($result->load('room', 'teacher')))
-            ->additional(['message' => 'Booking request sent. An administrator will review it soon.'])
-            ->response()
-            ->setStatusCode(201);
+        $avgPresent = $past->avg('attendances_count');
+        $avgCapacity = $past->avg(fn (Booking $b) => $b->room?->capacity ?: 0);
+
+        return response()->json([
+            'sessions' => $past->count(),
+            'avg_present' => (int) ceil($avgPresent),
+            'avg_capacity' => (int) round($avgCapacity),
+            'avg_fill' => $avgCapacity > 0 ? round($avgPresent / $avgCapacity, 2) : null,
+        ]);
     }
 
     public function show(Request $request, Booking $booking): BookingResource

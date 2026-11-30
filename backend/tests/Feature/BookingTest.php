@@ -185,7 +185,7 @@ class BookingTest extends TestCase
         $teacher = $this->user(Role::Teacher, 'FAC-1');
         $booking = Booking::create($this->payload([
             'user_id' => $teacher->id, 'status' => BookingStatus::Approved, 'purpose' => 'class',
-            'start_at' => '2026-12-01T05:50:00Z', 'end_at' => '2026-12-01T07:00:00Z',
+            'start_at' => '2026-12-01T05:55:00Z', 'end_at' => '2026-12-01T07:00:00Z',
         ]));
         $student = $this->user(Role::Student, '2024005');
 
@@ -193,9 +193,9 @@ class BookingTest extends TestCase
         Sanctum::actingAs($student);
         $this->getJson("/api/rooms/{$this->room->id}/qr")->assertForbidden();
 
-        $this->postJson('/api/attendance/check-in', ['token' => 'nope'])->assertJsonValidationErrors('token');
-        $this->postJson('/api/attendance/check-in', ['token' => $this->room->qr_token])->assertCreated()->assertJsonPath('already', false);
-        $this->postJson('/api/attendance/check-in', ['token' => $this->room->qr_token])->assertOk()->assertJsonPath('already', true);
+        $this->postJson('/api/attendance/check-in', ['device_id' => 'phone-1', 'token' => 'nope'])->assertJsonValidationErrors('token');
+        $this->postJson('/api/attendance/check-in', ['device_id' => 'phone-1', 'token' => $this->room->qr_token])->assertCreated()->assertJsonPath('already', false);
+        $this->postJson('/api/attendance/check-in', ['device_id' => 'phone-1', 'token' => $this->room->qr_token])->assertOk()->assertJsonPath('already', true);
         $this->assertSame(1, Attendance::count());
 
         Sanctum::actingAs($teacher);
@@ -211,7 +211,7 @@ class BookingTest extends TestCase
     public function test_check_in_fails_when_nothing_is_running(): void
     {
         Sanctum::actingAs($this->user());
-        $this->postJson('/api/attendance/check-in', ['token' => $this->room->qr_token])
+        $this->postJson('/api/attendance/check-in', ['device_id' => 'phone-1', 'token' => $this->room->qr_token])
             ->assertJsonValidationErrors('token');
     }
 
@@ -295,7 +295,7 @@ class BookingTest extends TestCase
             ->assertJsonCount(0, 'batch_bookings');
     }
 
-    public function test_bookings_without_check_in_are_cancelled_after_20_minutes(): void
+    public function test_bookings_without_check_in_are_cancelled_after_15_minutes(): void
     {
         $owner = $this->user();
         $attended = Booking::create($this->payload(['user_id' => $owner->id, 'status' => BookingStatus::Approved,

@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
@@ -29,5 +30,16 @@ class UserController extends Controller
                 ->orderBy('role')->orderBy('name')
                 ->paginate(50)
         );
+    }
+
+    /**
+     * POST /admin/users/{user}/reset-device
+     * Unbinds the student's device (lost or new phone). Their next sign-in binds the new device.
+     */
+    public function resetDevice(User $user): JsonResponse
+    {
+        $user->resetDevice();
+
+        return response()->json(['message' => "{$user->name} can now sign in on a new device."]);
     }
 }

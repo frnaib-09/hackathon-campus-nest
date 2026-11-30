@@ -105,14 +105,27 @@ export function Button({ variant = "primary", busy, href, icon, className = "", 
   );
 }
 
-export function Field({ label, error, hint, optional, children, className = "" }) {
+/** Red star after the label of a field that must be filled in. */
+export function RequiredMark() {
+  return (
+    <span className="ml-0.5 text-red-600" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
+export function Field({ label, error, hint, optional, required, children, className = "" }) {
   return (
     <label className={`block ${className}`}>
       <span className="flex items-baseline justify-between text-sm font-semibold text-navy-700">
-        {label}
+        <span>
+          {label}
+          {required && <RequiredMark />}
+        </span>
         {optional && <span className="text-xs font-normal text-navy-400">Optional</span>}
       </span>
-      <div className="mt-1.5">{children}</div>
+      {/* An error turns the control's border red too, even if it doesn't set aria-invalid itself. */}
+      <div className={`mt-1.5 ${error ? "[&_:is(input,select,textarea)]:border-red-400" : ""}`}>{children}</div>
       {error ? (
         <span className="mt-1.5 block animate-enter text-sm text-red-600">{error}</span>
       ) : (

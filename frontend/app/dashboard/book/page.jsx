@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -8,7 +8,7 @@ import { RoleGate } from "@/components/dashboard/DashboardShell";
 import { Alert, Button, Card, Empty, Field, PageHeader, Spinner, inputClass } from "@/components/dashboard/ui";
 import { api, readApiError } from "@/lib/api";
 import { FEATURES, FEATURE_LABEL, NO_SHOW_MINUTES, PURPOSES, STATUS } from "@/lib/rooms";
-import { combine, fmtDuration, fmtRange, fmtTime, nextQuarter, toDateInput, toTimeInput } from "@/lib/time";
+import { combine, defaultSlot, fmtDuration, fmtRange, fmtTime, toDateInput, toTimeInput } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
 
 export default function BookPage() {
@@ -25,8 +25,7 @@ function BookingForm() {
 
   // Step 1: when + how many people + needs. Prefilled from the home page finder (?date=&start=&end=&people=&room=).
   const [when, setWhen] = useState(() => {
-    const s = nextQuarter(60);
-    const e = new Date(s.getTime() + 90 * 60000);
+    const { start: s, end: e } = defaultSlot(60, 90);
     return {
       date: params.get("date") || toDateInput(s),
       start: params.get("start") || toTimeInput(s),
@@ -68,17 +67,29 @@ function BookingForm() {
       }
     : null;
   const rooms = useLoad(ready ? "/rooms" : null, query);
+  // Filter options (every building, largest room) must be there before the form is filled in,
+  // so load them once on their own instead of waiting for the room search.
+  const options = useLoad("/rooms").data?.meta;
   const list = rooms.data?.data ?? [];
   const free = list.filter((r) => r.available);
   const busy = list.filter((r) => !r.available);
   // A chosen room only counts while it still fits the current time and group size.
-  const room = list.find((r) => r.id === roomId && r.available);
+  // A booked room can be chosen too: that request goes on the waitlist.
+  const room = list.find((r) => r.id === roomId);
+  const waitlist = Boolean(room && !room.available);
+
+  // Right-sizing (teachers): how many people actually came to their past sessions.
+  const usage = useLoad(user.role === "teacher" ? "/bookings/right-size" : null).data;
+  const avgPresent = usage?.avg_present ?? 0;
+  const suggestPeople = avgPresent ? Math.ceil(avgPresent * 1.2) : 0;
+  const oversized = avgPresent > 0 && ((people && people > suggestPeople * 1.5) || (room && room.capacity > avgPresent * 2.5));
+  const smaller = oversized && room ? free.filter((r) => r.capacity < room.capacity && r.capacity >= suggestPeople).slice(0, 3) : [];
 
   const set = (k) => (e) => setWhen((w) => ({ ...w, [k]: e.target.value }));
   const toggleFeature = (id) =>
     setWhen((w) => ({ ...w, features: w.features.includes(id) ? w.features.filter((f) => f !== id) : [...w.features, id] }));
 
-  if (done) return <Success booking={done} onAgain={() => { setDone(null); setRoomId(null); }} />;
+  if (done) return <Success result={done} onAgain={() => { setDone(null); setRoomId(null); }} />;
 
   return (
     <div className="space-y-8">
@@ -91,20 +102,20 @@ function BookingForm() {
       <Card>
         <StepTitle n={1} title="When, and for how many people?" />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Date">
+          <Field label="Date" required>
             <input type="date" className={inputClass} value={when.date} min={toDateInput(new Date())} onChange={set("date")} required />
           </Field>
-          <Field label="Start time">
+          <Field label="Start time" required>
             <input type="time" className={inputClass} value={when.start} onChange={set("start")} step={300} required />
           </Field>
-          <Field label="End time" hint={!timeError && startAt && endAt ? `Duration: ${fmtDuration(startAt, endAt)}` : null}>
+          <Field label="End time" required hint={!timeError && startAt && endAt ? `Duration: ${fmtDuration(startAt, endAt)}` : null}>
             <input type="time" className={inputClass} value={when.end} onChange={set("end")} step={300} required />
           </Field>
-          <Field label="Number of people" hint="Rooms smaller than this are hidden.">
+          <Field label="Number of people" required hint="Rooms smaller than this are hidden.">
             <input
               type="number"
               min={1}
-              max={rooms.data?.meta?.max_capacity || 1000}
+              max={options?.max_capacity || 1000}
               inputMode="numeric"
               placeholder="e.g. 25"
               className={inputClass}
@@ -119,8 +130,8 @@ function BookingForm() {
           <Field label="Building" optional>
             <select className={inputClass} value={when.building} onChange={set("building")}>
               <option value="">Any building</option>
-              {(rooms.data?.meta?.buildings ?? []).map((b) => (
-                <option key={b}>{b}</option>
+              {(options?.buildings ?? []).map((b) => (
+                <option key={b} value={b}>{b}</option>
               ))}
             </select>
           </Field>
@@ -151,8 +162,8 @@ function BookingForm() {
         </div>
 
         {(timeError || peopleError) && (
-          <p className="mt-4 flex items-center gap-2 text-sm text-navy-500">
-            <Icon name="info" className="h-4 w-4 text-brand-500" />
+          <p role="alert" className="mt-4 flex items-center gap-2 text-sm font-medium text-red-600">
+            <Icon name="info" className="h-4 w-4" />
             {timeError || peopleError}
           </p>
         )}
@@ -188,13 +199,47 @@ function BookingForm() {
                   text={`No open room seats ${people} people${when.features.length || when.building ? " with these filters" : ""}. Try fewer people or remove a filter.`}
                 />
               ) : free.length === 0 && !showBusy ? (
-                <Empty icon="clash" title="Every matching room is booked then" text="Try a different time, or show the booked rooms to see when they are busy." />
+                <Empty icon="clash" title="Every matching room is booked then" text="Try a different time, or show the booked rooms to join a waitlist: if the booking is a no-show, the room is yours.">
+                  <Button variant="outline" onClick={() => setShowBusy(true)}>
+                    Show booked rooms
+                  </Button>
+                </Empty>
               ) : (
                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {[...free, ...(showBusy ? busy : [])].map((r) => (
                     <RoomOption key={r.id} room={r} people={people} selected={r.id === room?.id} onSelect={() => setRoomId(r.id)} />
                   ))}
                 </ul>
+              )}
+              {oversized && (
+                <Alert tone="info" className="mt-4">
+                  <p className="flex items-center gap-2 font-semibold">
+                    <Icon name="chart" className="h-4 w-4" />
+                    Right-size tip: your last {usage.sessions} session{usage.sessions === 1 ? "" : "s"} averaged {avgPresent} present
+                    {usage.avg_capacity ? ` in rooms of about ${usage.avg_capacity} seats` : ""}.
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 font-normal">
+                    {smaller.length > 0 ? (
+                      <>
+                        Smaller free rooms that still fit them:
+                        {smaller.map((r) => (
+                          <Button key={r.id} variant="outline" className="py-1.5" onClick={() => setRoomId(r.id)}>
+                            {r.name} · {r.capacity} seats
+                          </Button>
+                        ))}
+                      </>
+                    ) : (
+                      people > suggestPeople && (
+                        <>
+                          Plan for about {suggestPeople} people to see smaller rooms and leave big halls free.
+                          <Button variant="outline" className="py-1.5" onClick={() => setWhen((w) => ({ ...w, people: String(suggestPeople) }))}>
+                            Use {suggestPeople} people
+                          </Button>
+                        </>
+                      )
+                    )}
+                  </div>
+                </Alert>
               )}
             </>
           )}
@@ -204,7 +249,8 @@ function BookingForm() {
       {/* details */}
       {ready && room && (
         <DetailsForm
-          key={room.id}
+          key={`${room.id}-${waitlist}`}
+          waitlist={waitlist}
           user={user}
           room={room}
           people={people}
@@ -234,7 +280,6 @@ function RoomOption({ room, people, selected, onSelect }) {
     <li>
       <button
         type="button"
-        disabled={!room.available}
         onClick={onSelect}
         aria-pressed={selected}
         className={`flex h-full w-full flex-col rounded-xl border p-4 text-left transition ${
@@ -242,7 +287,7 @@ function RoomOption({ room, people, selected, onSelect }) {
             ? "border-brand-500 ring-4 ring-brand-500/15"
             : room.available
               ? "border-navy-100 hover:-translate-y-0.5 hover:border-navy-300 hover:shadow-md"
-              : "cursor-not-allowed border-navy-100 bg-navy-50/70 opacity-70"
+              : "border-navy-100 bg-navy-50/70 hover:border-navy-300"
         }`}
       >
         <div className="flex w-full items-start justify-between gap-2">
@@ -257,7 +302,7 @@ function RoomOption({ room, people, selected, onSelect }) {
               selected ? "bg-brand-100 text-brand-700" : room.available ? "bg-emerald-50 text-emerald-700" : "bg-navy-100 text-navy-500"
             }`}
           >
-            {selected ? "Selected" : room.available ? "Free" : "Booked"}
+            {selected ? (room.available ? "Selected" : "Waitlist") : room.available ? "Free" : "Booked · join waitlist"}
           </span>
         </div>
         <p className="mt-3 flex items-center gap-1.5 text-sm text-navy-600">
@@ -334,29 +379,24 @@ function DayTimeline({ room, date, startAt, endAt }) {
   );
 }
 
-function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConflict }) {
+function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConflict, waitlist }) {
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [offerWaitlist, setOfferWaitlist] = useState(false);
+  const lastPayload = useRef(null);
   const purposes = useMemo(() => PURPOSES.filter((p) => user.role === "teacher" || !p.teacherOnly), [user.role]);
   const [purpose, setPurpose] = useState(user.role === "teacher" ? "class" : "study_group");
   const needsTeacher = PURPOSES.find((p) => p.id === purpose)?.needsTeacher;
 
-  async function submit(e) {
-    e.preventDefault();
+  async function send(payload, toWaitlist) {
     setBusy(true);
     setErrors({});
     setMessage(null);
-    const form = Object.fromEntries(new FormData(e.currentTarget));
+    setOfferWaitlist(false);
     try {
-      const { data } = await api.post("/bookings", {
-        ...form,
-        room_id: room.id,
-        attendees: people,
-        start_at: startAt.toISOString(),
-        end_at: endAt.toISOString(),
-      });
-      onDone(data.data);
+      const { data } = await api.post(toWaitlist ? "/waitlist" : "/bookings", payload);
+      onDone(toWaitlist ? { waitlist: true, message: data.message, entry: data.data } : { booking: data.data });
     } catch (err) {
       const { message: msg, fields, conflicts } = readApiError(err);
       setErrors(fields);
@@ -365,14 +405,31 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
           ? `${msg} Busy: ${conflicts.map((c) => `${fmtTime(c.start_at)}–${fmtTime(c.end_at)}`).join(", ")}.`
           : msg || (fields.start_at || fields.end_at || fields.attendees ? "Please check the time and group size above." : null),
       );
-      if (conflicts?.length) onConflict();
+      if (conflicts?.length) {
+        setOfferWaitlist(true);
+        onConflict();
+      }
       setBusy(false);
     }
   }
 
+  function submit(e) {
+    e.preventDefault();
+    const form = Object.fromEntries(new FormData(e.currentTarget));
+    lastPayload.current = { ...form, room_id: room.id, attendees: people, start_at: startAt.toISOString(), end_at: endAt.toISOString() };
+    send(lastPayload.current, waitlist);
+  }
+
   return (
     <Card className="animate-enter">
-      <StepTitle n={3} title="Booking details" />
+      <StepTitle n={3} title={waitlist ? "Join the waitlist" : "Booking details"} />
+      {waitlist && (
+        <Alert tone="warning" className="mb-5">
+          <span className="font-semibold">{room.name} is already booked at this time.</span> Join the waitlist: if that booking is a
+          no-show (nobody checks in within {NO_SHOW_MINUTES} minutes), the room is booked for you automatically and you get a
+          notification.
+        </Alert>
+      )}
       <div className="mb-6 rounded-xl bg-navy-50 p-4">
         <p className="font-bold text-navy-900">
           {room.name} <span className="font-normal text-navy-500">· {room.building}</span>
@@ -385,13 +442,24 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
         </div>
       </div>
 
-      {message && <Alert className="mb-5">{message}</Alert>}
+      {message && (
+        <Alert className="mb-5">
+          {message}
+          {offerWaitlist && (
+            <div className="mt-3">
+              <Button variant="dark" busy={busy} onClick={() => send(lastPayload.current, true)}>
+                Join the waitlist instead
+              </Button>
+            </div>
+          )}
+        </Alert>
+      )}
 
       <form onSubmit={submit} className="grid gap-5 sm:grid-cols-2" noValidate>
-        <Field label={user.role === "student" ? "Student ID" : "Staff ID"} error={errors.university_id} hint="Must match the ID on your account.">
+        <Field label={user.role === "student" ? "Student ID" : "Staff ID"} required error={errors.university_id} hint="Must match the ID on your account.">
           <input name="university_id" defaultValue={user.university_id ?? ""} className={inputClass} aria-invalid={Boolean(errors.university_id)} required />
         </Field>
-        <Field label="Purpose" error={errors.purpose}>
+        <Field label="Purpose" required error={errors.purpose}>
           <select name="purpose" className={inputClass} value={purpose} onChange={(e) => setPurpose(e.target.value)} aria-invalid={Boolean(errors.purpose)}>
             {purposes.map((p) => (
               <option key={p.id} value={p.id}>
@@ -403,6 +471,7 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
         {user.role === "student" && (
           <Field
             label="Batch"
+            required
             error={errors.batch}
             hint={user.batch ? "From your profile. Your teacher sees it on class bookings." : "e.g. CSE-52. It will be saved to your profile."}
           >
@@ -418,10 +487,10 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
           </Field>
         )}
         {needsTeacher && <TeacherPicker user={user} error={errors.teacher_id} startAt={startAt} endAt={endAt} />}
-        <Field label="Title" error={errors.title} className="sm:col-span-2" hint="Shown to the admin, e.g. “CSE 321 lecture” or “Robotics club meeting”.">
+        <Field label="Title" required error={errors.title} className="sm:col-span-2" hint="Shown to the admin, e.g. “CSE 321 lecture” or “Robotics club meeting”.">
           <input name="title" maxLength={120} className={inputClass} aria-invalid={Boolean(errors.title)} required />
         </Field>
-        <Field label="Reason / description" error={errors.reason} className="sm:col-span-2" hint="Why you need this room (at least 10 characters).">
+        <Field label="Reason / description" required error={errors.reason} className="sm:col-span-2" hint="Why you need this room (at least 10 characters).">
           <textarea name="reason" rows={4} maxLength={1000} className={inputClass} aria-invalid={Boolean(errors.reason)} required />
         </Field>
         <Field label="Course code" optional error={errors.course_code}>
@@ -436,8 +505,8 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
             An administrator reviews every request. Once approved, someone must check in with the room QR within{" "}
             {NO_SHOW_MINUTES} minutes of the start, or the booking is cancelled automatically.
           </p>
-          <Button type="submit" busy={busy} icon="arrow">
-            Send request
+          <Button type="submit" busy={busy} icon="arrow" variant={waitlist ? "dark" : "primary"}>
+            {waitlist ? "Join waitlist" : "Send request"}
           </Button>
         </div>
       </form>
@@ -445,18 +514,23 @@ function DetailsForm({ user, room, people, startAt, endAt, date, onDone, onConfl
   );
 }
 
-function Success({ booking, onAgain }) {
+function Success({ result, onAgain }) {
+  const booking = result.booking;
   return (
     <Card className="mx-auto max-w-xl animate-rise text-center">
       <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
-        <Icon name="check" className="h-7 w-7" />
+        <Icon name={result.waitlist ? "clock" : "check"} className="h-7 w-7" />
       </span>
-      <h1 className="mt-5 text-2xl font-extrabold text-navy-900">Request sent</h1>
-      <p className="mt-2 text-navy-600">
-        <span className="font-semibold">{booking.room?.name}</span> is held for you on {fmtRange(booking.start_at, booking.end_at)}. An
-        administrator will approve or reject it soon. You can follow it in My bookings. Remember: after approval, check in with the
-        room QR within {NO_SHOW_MINUTES} minutes of the start, or the room is released.
-      </p>
+      <h1 className="mt-5 text-2xl font-extrabold text-navy-900">{result.waitlist ? "You're on the waitlist" : "Request sent"}</h1>
+      {result.waitlist ? (
+        <p className="mt-2 text-navy-600">{result.message} You can see your waitlist in My bookings.</p>
+      ) : (
+        <p className="mt-2 text-navy-600">
+          <span className="font-semibold">{booking.room?.name}</span> is held for you on {fmtRange(booking.start_at, booking.end_at)}. An
+          administrator will approve or reject it soon. You can follow it in My bookings. Remember: after approval, someone must check
+          in (class QR, or the teacher pressing Start session) within {NO_SHOW_MINUTES} minutes of the start, or the room is released.
+        </p>
+      )}
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         <Button href="/dashboard/bookings" icon="calendar">
           My bookings
@@ -561,7 +635,7 @@ function TeacherPicker({ user, error, startAt, endAt }) {
           ))}
         </select>
       </Field>
-      <Field label="Teacher" error={error}>
+      <Field label="Teacher" required error={error}>
         <select name="teacher_id" className={inputClass} value={teacherId} onChange={(e) => setTeacherId(e.target.value)} aria-invalid={Boolean(error)} required>
           <option value="" disabled>
             {data ? (shown.length ? "Choose a teacher…" : "No teachers in this department") : "Loading teachers…"}

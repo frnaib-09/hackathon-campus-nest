@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { Alert, Button, Card, Empty, Field, Modal, PageHeader, Spinner, inputClass } from "@/components/dashboard/ui";
 import QrModal from "@/components/dashboard/QrModal";
 import { api, readApiError } from "@/lib/api";
+import { getPosition } from "@/lib/device";
 import { FEATURES, FEATURE_LABEL } from "@/lib/rooms";
 import { useLoad } from "@/lib/useLoad";
 
@@ -21,11 +22,17 @@ export default function RoomsPage() {
   const [deleting, setDeleting] = useState(null);
   const [flash, setFlash] = useState(null);
 
-  const { data, error, loading, reload } = useLoad(isAdmin ? "/admin/rooms" : "/rooms", isAdmin ? {} : { min_capacity: minCap || undefined });
+  const [building, setBuilding] = useState("");
+
+  // Load the full list once and filter here, so the building list always has every building.
+  const { data, error, loading, reload } = useLoad(isAdmin ? "/admin/rooms" : "/rooms");
+  const all = data?.data ?? [];
+  const buildings = [...new Set(all.map((r) => r.building))].sort();
   const term = q.trim().toLowerCase();
-  const rooms = (data?.data ?? []).filter(
+  const rooms = all.filter(
     (r) =>
       (!term || `${r.code} ${r.name} ${r.building} ${r.type}`.toLowerCase().includes(term)) &&
+      (!building || r.building === building) &&
       (!minCap || r.capacity >= Number(minCap)),
   );
 
@@ -39,8 +46,7 @@ export default function RoomsPage() {
       const { data: res } = await api.put(`/admin/rooms/${room.id}`, { ...room, is_active: !room.is_active });
       done(res.data.is_active ? `${room.name} is open for booking again.` : `${room.name} is closed. It no longer shows up for booking.`);
     } catch (err) {
-      setFlash(null);
-      alert(readApiError(err).message ?? "Could not update the room.");
+      setFlash({ tone: "error", text: readApiError(err).message ?? "Could not update the room." });
     }
   }
 
@@ -72,6 +78,14 @@ export default function RoomsPage() {
           className={`${inputClass} max-w-xs`}
           aria-label="Search rooms"
         />
+        <select value={building} onChange={(e) => setBuilding(e.target.value)} className={`${inputClass} w-48`} aria-label="Building">
+          <option value="">All buildings</option>
+          {buildings.map((b) => (
+            <option key={b} value={b}>
+              {b}
+            </option>
+          ))}
+        </select>
         <input
           type="number"
           min={1}
@@ -83,13 +97,13 @@ export default function RoomsPage() {
         />
       </div>
 
-      {flash && <Alert tone="success">{flash}</Alert>}
+      {flash && <Alert tone={flash.tone ?? "success"}>{flash.text ?? flash}</Alert>}
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (
         <Spinner />
       ) : rooms.length === 0 ? (
-        <Empty icon="building" title="No rooms found" text={minCap ? `No room seats ${minCap} people.` : "Try another search."} />
+        <Empty icon="building" title="No rooms found" text={minCap && !term && !building ? `No room seats ${minCap} people.` : "Try another search or filter."} />
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {rooms.map((r) => (
@@ -189,6 +203,20 @@ function RoomForm({ room, onSaved, onCancel }) {
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [features, setFeatures] = useState(room.features ?? []);
+  const [coords, setCoords] = useState({ latitude: room.latitude ?? "", longitude: room.longitude ?? "" });
+  const [locating, setLocating] = useState(null); // null | "busy" | error text
+
+  // Fill the room's position from this device's GPS (stand in the room and press the button).
+  async function useMyLocation() {
+    setLocating("busy");
+    const p = await getPosition(15000);
+    if (p.error) {
+      setLocating(p.error);
+      return;
+    }
+    setCoords({ latitude: p.latitude.toFixed(7), longitude: p.longitude.toFixed(7) });
+    setLocating(p.accuracy > 50 ? `Location found, but only accurate to about ${Math.round(p.accuracy)} m. Consider a bigger radius.` : null);
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -196,7 +224,17 @@ function RoomForm({ room, onSaved, onCancel }) {
     setErrors({});
     setMessage(null);
     const f = Object.fromEntries(new FormData(e.currentTarget));
-    const payload = { ...f, floor: Number(f.floor), capacity: Number(f.capacity), features, is_active: f.is_active === "on" };
+    const num = (v) => (v === "" || v == null ? null : Number(v));
+    const payload = {
+      ...f,
+      floor: Number(f.floor),
+      capacity: Number(f.capacity),
+      latitude: num(coords.latitude),
+      longitude: num(coords.longitude),
+      radius_meters: num(f.radius_meters),
+      features,
+      is_active: f.is_active === "on",
+    };
     try {
       const { data } = room.id ? await api.put(`/admin/rooms/${room.id}`, payload) : await api.post("/admin/rooms", payload);
       onSaved(data.message);
@@ -211,29 +249,62 @@ function RoomForm({ room, onSaved, onCancel }) {
   return (
     <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
       {message && <Alert className="sm:col-span-2">{message}</Alert>}
-      <Field label="Room code" error={errors.code} hint="Printed on the door, e.g. SB-101.">
+      <Field label="Room code" required error={errors.code} hint="Printed on the door, e.g. SB-101.">
         <input name="code" defaultValue={room.code} className={inputClass} required aria-invalid={Boolean(errors.code)} />
       </Field>
-      <Field label="Name" error={errors.name}>
+      <Field label="Name" required error={errors.name}>
         <input name="name" defaultValue={room.name} className={inputClass} required aria-invalid={Boolean(errors.name)} />
       </Field>
-      <Field label="Type" error={errors.type}>
+      <Field label="Type" required error={errors.type}>
         <input name="type" defaultValue={room.type} list="room-types" placeholder="e.g. Lecture hall" className={inputClass} required />
         <datalist id="room-types">
-          {["Lecture hall", "Seminar room", "Laboratory", "Computer lab", "Meeting room", "Group study", "Studio", "Auditorium"].map((t) => (
+          {["Classroom", "Lecture hall", "Seminar room", "Laboratory", "Computer lab", "Meeting room", "Group study", "Studio", "Auditorium"].map((t) => (
             <option key={t} value={t} />
           ))}
         </datalist>
       </Field>
-      <Field label="Building" error={errors.building}>
+      <Field label="Building" required error={errors.building}>
         <input name="building" defaultValue={room.building} className={inputClass} required />
       </Field>
-      <Field label="Floor" error={errors.floor}>
+      <Field label="Floor" required error={errors.floor}>
         <input name="floor" type="number" defaultValue={room.floor ?? 0} className={inputClass} required />
       </Field>
-      <Field label="Seats (capacity)" error={errors.capacity}>
+      <Field label="Seats (capacity)" required error={errors.capacity}>
         <input name="capacity" type="number" min={1} defaultValue={room.capacity} className={inputClass} required />
       </Field>
+      <fieldset className="grid gap-4 rounded-xl border border-navy-100 p-4 sm:col-span-2 sm:grid-cols-3">
+        <legend className="px-1 text-sm font-semibold text-navy-700">Location for attendance check</legend>
+        <Field label="Latitude" optional error={errors.latitude}>
+          <input
+            type="number"
+            step="any"
+            value={coords.latitude}
+            onChange={(e) => setCoords((c) => ({ ...c, latitude: e.target.value }))}
+            placeholder="23.7808875"
+            className={inputClass}
+          />
+        </Field>
+        <Field label="Longitude" optional error={errors.longitude}>
+          <input
+            type="number"
+            step="any"
+            value={coords.longitude}
+            onChange={(e) => setCoords((c) => ({ ...c, longitude: e.target.value }))}
+            placeholder="90.4071920"
+            className={inputClass}
+          />
+        </Field>
+        <Field label="Radius (m)" error={errors.radius_meters} hint="Students must be this close.">
+          <input name="radius_meters" type="number" min={5} max={5000} defaultValue={room.radius_meters ?? 50} className={inputClass} />
+        </Field>
+        <div className="flex flex-wrap items-center gap-3 sm:col-span-3">
+          <Button variant="outline" icon="pin" busy={locating === "busy"} onClick={useMyLocation}>
+            Use my current location
+          </Button>
+          {locating && locating !== "busy" && <span role="alert" className="text-sm font-medium text-red-600">{locating}</span>}
+          {!locating && <span className="text-xs text-navy-400">Leave empty to skip the location check for this room.</span>}
+        </div>
+      </fieldset>
       <div className="sm:col-span-2">
         <p className="text-sm font-semibold text-navy-700">Features</p>
         <div className="mt-2 flex flex-wrap gap-2">

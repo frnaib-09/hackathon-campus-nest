@@ -50,7 +50,14 @@ function Field({ label, name, error, hint, optional, children, ...props }) {
   return (
     <label className="block">
       <span className="flex items-baseline justify-between text-sm font-semibold text-navy-700">
-        {label}
+        <span>
+          {label}
+          {props.required && (
+            <span className="ml-0.5 text-red-600" aria-hidden="true">
+              *
+            </span>
+          )}
+        </span>
         {optional && <span className="text-xs font-normal text-navy-400">Optional</span>}
       </span>
       <div className="relative mt-1.5">

@@ -22,6 +22,7 @@ const MY_TABS = [
   { value: "pending", label: "Pending", params: { status: "pending" } },
   { value: "past", label: "Past", params: { when: "past" } },
   { value: "all", label: "All", params: {} },
+  { value: "waitlist", label: "Waitlist", params: null },
 ];
 
 // Teachers also get the class bookings that batches made for them.
@@ -39,9 +40,31 @@ function MyBookings() {
   const [detail, setDetail] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const [flash, setFlash] = useState(null);
-  const { data, error, loading, reload } = useLoad("/bookings", tabs.find((t) => t.value === tab).params);
+  const isWaitlist = tab === "waitlist";
+  const { data, error, loading, reload } = useLoad(isWaitlist ? null : "/bookings", tabs.find((t) => t.value === tab).params);
   const items = data?.data ?? [];
   const isClassTab = tab.startsWith("classes");
+  const [startError, setStartError] = useState(null);
+  // Re-checked every 30 s so "Start session" appears when a booking begins.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Room check-in by the booker/teacher: stops the no-show auto-cancel.
+  async function start(b) {
+    setStartError(null);
+    try {
+      const { data: res } = await api.post(`/bookings/${b.id}/start`);
+      setFlash(res.message);
+      reload();
+    } catch (err) {
+      setStartError(readApiError(err).message ?? "Could not start the session.");
+    }
+  }
+  const startable = (b) =>
+    b.status === "approved" && !b.checked_in_at && new Date(b.start_at) - 15 * 60000 <= now && new Date(b.end_at) > now;
 
   return (
     <div className="space-y-6">
@@ -59,8 +82,11 @@ function MyBookings() {
       </PageHeader>
       <Tabs value={tab} onChange={setTab} options={tabs} />
       {flash && <Alert tone="success">{flash}</Alert>}
+      {startError && <Alert>{startError}</Alert>}
       {error && <Alert>{error}</Alert>}
-      {loading && !data ? (
+      {isWaitlist ? (
+        <WaitlistList />
+      ) : loading && !data ? (
         <Spinner />
       ) : items.length === 0 ? (
         <Empty
@@ -78,6 +104,16 @@ function MyBookings() {
               <Button variant="ghost" onClick={() => setDetail(b)}>
                 Details
               </Button>
+              {user.role === "teacher" && b.status === "approved" && !b.has_ended && (
+                <Button variant="outline" icon="qr" href={`/dashboard/attendance?booking=${b.id}`}>
+                  QR &amp; attendance
+                </Button>
+              )}
+              {startable(b) && (
+                <Button variant="dark" icon="check" onClick={() => start(b)}>
+                  Start session
+                </Button>
+              )}
               {b.can_cancel && (
                 <Button variant="danger" onClick={() => setCancelling(b)}>
                   Cancel
@@ -363,7 +399,7 @@ function ActionModal({ booking, onClose, title, url, field, label, optional, con
             </p>
           </div>
           {error && <Alert>{error}</Alert>}
-          <Field label={label} optional={optional}>
+          <Field label={label} optional={optional} required={!optional}>
             <textarea rows={3} maxLength={500} className={inputClass} value={value} onChange={(e) => setValue(e.target.value)} required={!optional} />
           </Field>
           <div className="flex justify-end gap-2">
@@ -377,5 +413,68 @@ function ActionModal({ booking, onClose, title, url, field, label, optional, con
         </form>
       )}
     </Modal>
+  );
+}
+
+/* ───────────── waitlist ───────────── */
+
+const WAITLIST_STATUS = {
+  waiting: { label: "Waiting", className: "bg-amber-50 text-amber-800 ring-amber-200" },
+  booked: { label: "Room given to you", className: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+  expired: { label: "Expired", className: "bg-navy-50 text-navy-500 ring-navy-200" },
+  cancelled: { label: "Left", className: "bg-navy-50 text-navy-500 ring-navy-200" },
+};
+
+function WaitlistList() {
+  const { data, error, loading, reload } = useLoad("/waitlist");
+  const [msg, setMsg] = useState(null);
+  const items = data?.data ?? [];
+
+  async function leave(e) {
+    try {
+      const { data: res } = await api.delete(`/waitlist/${e.id}`);
+      setMsg({ tone: "success", text: res.message });
+      reload();
+    } catch (err) {
+      setMsg({ tone: "error", text: readApiError(err).message ?? "Could not leave the waitlist." });
+    }
+  }
+
+  if (loading && !data) return <Spinner />;
+  return (
+    <div className="space-y-3">
+      {error && <Alert>{error}</Alert>}
+      {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
+      {items.length === 0 ? (
+        <Empty icon="clock" title="You're not waiting for any room" text="When a room you want is booked, choose it on the Book a room page to join its waitlist.">
+          <Button href="/dashboard/book" icon="plus">
+            Book a room
+          </Button>
+        </Empty>
+      ) : (
+        items.map((e) => {
+          const st = WAITLIST_STATUS[e.status] ?? WAITLIST_STATUS.waiting;
+          return (
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-navy-100 bg-white p-4">
+              <div className="min-w-0">
+                <p className="font-semibold text-navy-900">{e.title}</p>
+                <p className="text-sm text-navy-500">
+                  {e.room?.name} · {fmtRange(e.start_at, e.end_at)}
+                </p>
+                {e.status === "booked" && <p className="mt-1 text-sm text-emerald-700">The earlier booking was a no-show, so the room was booked for you. Check in soon!</p>}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${st.className}`}>{st.label}</span>
+                {e.status === "waiting" && (
+                  <Button variant="ghost" onClick={() => leave(e)}>
+                    Leave
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
   );
 }

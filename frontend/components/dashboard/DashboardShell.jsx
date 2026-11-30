@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Icon from "../Icon";
 import { ROLE_LABEL, useAuth } from "../auth/AuthProvider";
+import Notifications from "./Notifications";
 import { Spinner } from "./ui";
 
 const NAV = {
@@ -42,10 +43,12 @@ export default function DashboardShell({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  // Set while the user is deliberately signing out, so the guard below doesn't send them to the login page.
+  const signingOut = useRef(false);
 
   // Must be signed in. Send guests to sign in and bring them back here afterwards.
   useEffect(() => {
-    if (ready && !user) router.replace(`/student/login?next=${encodeURIComponent(pathname)}`);
+    if (ready && !user && !signingOut.current) router.replace(`/student/login?next=${encodeURIComponent(pathname)}`);
   }, [ready, user, router, pathname]);
 
   if (!ready || !user) return <Spinner label="Checking your session…" />;
@@ -88,8 +91,9 @@ export default function DashboardShell({ children }) {
       <button
         type="button"
         onClick={async () => {
-          await signOut();
+          signingOut.current = true;
           router.replace("/");
+          await signOut();
         }}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 py-2 text-sm font-semibold text-navy-100 transition hover:border-red-300 hover:text-red-200"
       >
@@ -103,9 +107,12 @@ export default function DashboardShell({ children }) {
     <div className="flex min-h-screen bg-navy-50">
       {/* desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-68 shrink-0 flex-col gap-6 bg-navy-900 p-5 lg:flex">
-        <Link href="/" className="block w-fit rounded-xl bg-white px-3 py-2">
-          <Image src="/images/logo.png" alt="Campus Nest Booking" width={807} height={309} className="h-10 w-auto" priority />
-        </Link>
+        <div className="flex items-center justify-between gap-2">
+          <Link href="/" className="block w-fit rounded-xl bg-white px-3 py-2">
+            <Image src="/images/logo.png" alt="Campus Nest Booking" width={807} height={309} className="h-10 w-auto" priority />
+          </Link>
+          <Notifications dark />
+        </div>
         <p className="px-3 text-xs font-bold tracking-[0.16em] text-brand-400 uppercase">{ROLE_LABEL[user.role]} dashboard</p>
         <div className="flex-1 overflow-y-auto">{links}</div>
         {userCard}
@@ -117,15 +124,18 @@ export default function DashboardShell({ children }) {
           <Link href="/">
             <Image src="/images/logo.png" alt="Campus Nest Booking" width={807} height={309} className="h-10 w-auto" />
           </Link>
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            aria-label={open ? "Close menu" : "Open menu"}
-            className="rounded-lg p-2 text-navy-900 hover:bg-navy-50"
-          >
-            <Icon name={open ? "close" : "menu"} className="h-6 w-6" />
-          </button>
+          <div className="flex items-center gap-1">
+            <Notifications />
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              aria-label={open ? "Close menu" : "Open menu"}
+              className="rounded-lg p-2 text-navy-900 hover:bg-navy-50"
+            >
+              <Icon name={open ? "close" : "menu"} className="h-6 w-6" />
+            </button>
+          </div>
         </header>
         {open && (
           <div className="animate-enter space-y-4 bg-navy-900 p-4 lg:hidden">

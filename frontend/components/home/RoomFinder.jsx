@@ -6,7 +6,7 @@ import Link from "next/link";
 import Icon from "../Icon";
 import { useAuth } from "../auth/AuthProvider";
 import { FEATURES, FEATURE_LABEL } from "@/lib/rooms";
-import { combine, fmtDuration, nextQuarter, toDateInput, toTimeInput } from "@/lib/time";
+import { combine, defaultSlot, fmtDuration, toDateInput, toTimeInput } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
 
 const fieldClass =
@@ -57,13 +57,14 @@ export default function RoomFinder() {
   // Default date/time come from the viewer's clock and time zone, so this renders only in the browser.
   use(browser("Default times use the viewer's local clock."));
   const [form, setForm] = useState(() => {
-    const s = nextQuarter(30);
+    const { start: s, end: e } = defaultSlot(30, 60);
     return {
       date: toDateInput(s),
       start: toTimeInput(s),
-      end: toTimeInput(new Date(s.getTime() + 3600000)),
+      end: toTimeInput(e),
       people: "",
       building: "",
+      type: "",
       features: [],
     };
   });
@@ -76,6 +77,7 @@ export default function RoomFinder() {
   const { data, error, loading } = useLoad("/rooms", {
     min_capacity: people || undefined,
     building: form.building || undefined,
+    type: form.type || undefined,
     features: form.features.length ? form.features : undefined,
     start: validTime ? start.toISOString() : undefined,
     end: validTime ? end.toISOString() : undefined,
@@ -99,7 +101,7 @@ export default function RoomFinder() {
     <div>
       {/* filter bar */}
       <div className="rounded-2xl border border-navy-100 bg-white p-5 shadow-[0_20px_60px_-25px_rgb(0_32_72/0.3)] sm:p-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <label className="text-sm font-semibold text-navy-700">
             <span className="flex items-center gap-1.5"><Icon name="calendar" className="h-4 w-4 text-brand-500" /> Date</span>
             <input type="date" className={fieldClass} value={form.date} min={toDateInput(new Date())} onChange={set("date")} />
@@ -122,6 +124,15 @@ export default function RoomFinder() {
               <option value="">All buildings</option>
               {(data?.meta?.buildings ?? []).map((b) => (
                 <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-navy-700">
+            <span className="flex items-center gap-1.5"><Icon name="building" className="h-4 w-4 text-brand-500" /> Room type</span>
+            <select className={fieldClass} value={form.type} onChange={set("type")}>
+              <option value="">All types</option>
+              {(data?.meta?.types ?? []).map((t) => (
+                <option key={t} value={t}>{t}</option>
               ))}
             </select>
           </label>
@@ -158,7 +169,7 @@ export default function RoomFinder() {
               {people > 0 && <> for {people} people</>} · {fmtDuration(start, end)}
             </>
           ) : (
-            <span className="text-brand-700">Pick an end time after the start time to check availability.</span>
+            <span role="alert" className="font-medium text-red-600">Pick an end time after the start time to check availability.</span>
           )}
         </p>
         <p className="flex items-center gap-1.5 text-xs text-navy-400">

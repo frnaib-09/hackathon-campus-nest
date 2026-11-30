@@ -14,7 +14,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable(['name', 'email', 'password', 'role', 'university_id', 'department', 'batch'])]
-#[Hidden(['password', 'remember_token'])]
+#[Hidden(['password', 'remember_token', 'device_id'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -31,7 +31,39 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => Role::class,
+            'device_bound_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Device binding (anti-proxy) applies to students only: teachers show the QR from shared or
+     * projector machines. Off entirely when ATTENDANCE_DEVICE_BINDING=false.
+     */
+    public function needsDeviceBinding(): bool
+    {
+        return $this->role === Role::Student && config('attendance.device_binding', true);
+    }
+
+    /** Bind $deviceId if no device is bound yet. False if a different device is already bound. */
+    public function bindDevice(string $deviceId): bool
+    {
+        // Atomic: two first logins racing from different phones can't both win.
+        $bound = static::whereKey($this->id)->whereNull('device_id')
+            ->update(['device_id' => $deviceId, 'device_bound_at' => now()]);
+
+        $this->refresh();
+
+        return $bound === 1 || hash_equals((string) $this->device_id, $deviceId);
+    }
+
+    public function resetDevice(): void
+    {
+        $this->forceFill(['device_id' => null, 'device_bound_at' => null])->save();
+    }
+
+    public function waitlistEntries(): HasMany
+    {
+        return $this->hasMany(WaitlistEntry::class);
     }
 
     public function hasRole(Role ...$roles): bool

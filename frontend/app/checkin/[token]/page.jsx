@@ -7,7 +7,7 @@ import { useParams, useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button, Spinner } from "@/components/dashboard/ui";
-import { api, readApiError } from "@/lib/api";
+import { submitCheckIn } from "@/lib/checkin";
 import { fmtTime } from "@/lib/time";
 
 /**
@@ -18,24 +18,31 @@ export default function CheckInPage() {
   const { user, ready } = useAuth();
   const router = useRouter();
   const [state, setState] = useState({ status: "working" });
-  const sent = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const sent = useRef(-1);
 
+  // Signed-in students only: sends the token with this device's ID and the phone's location.
   useEffect(() => {
     if (!ready) return;
     if (!user) {
       router.replace(`/student/login?next=${encodeURIComponent(`/checkin/${token}`)}`);
       return;
     }
-    if (user.role !== "student" || sent.current) return;
-    sent.current = true;
-    api
-      .post("/attendance/check-in", { token })
-      .then(({ data }) => setState({ status: data.already ? "already" : "ok", text: data.message, booking: data.booking }))
-      .catch((err) => {
-        const { message, fields } = readApiError(err);
-        setState({ status: "error", text: fields.token || message });
-      });
-  }, [ready, user, token, router]);
+    if (user.role !== "student" || sent.current === attempt) return;
+    sent.current = attempt;
+    submitCheckIn({ token }).then((r) =>
+      setState(
+        r.ok
+          ? { status: r.data.already ? "already" : "ok", text: r.data.message, booking: r.data.booking }
+          : { status: "error", text: r.message, retry: true },
+      ),
+    );
+  }, [ready, user, token, router, attempt]);
+
+  const retry = () => {
+    setState({ status: "working" });
+    setAttempt((a) => a + 1);
+  };
 
   const notStudent = ready && user && user.role !== "student";
   const shown = notStudent
@@ -57,7 +64,9 @@ export default function CheckInPage() {
               <Icon name={ok ? "check" : "x"} className="h-8 w-8" />
             </span>
             <h1 className="mt-5 text-2xl font-extrabold text-navy-900">{ok ? (shown.status === "ok" ? "You're checked in" : "Already checked in") : "Couldn't check you in"}</h1>
-            <p className="mt-2 text-navy-600">{shown.text}</p>
+            <p role={ok ? "status" : "alert"} className={`mt-2 ${ok ? "text-navy-600" : "font-medium text-red-600"}`}>
+              {shown.text}
+            </p>
             {shown.booking && (
               <div className="mt-5 rounded-xl bg-navy-50 p-4 text-sm">
                 <p className="font-semibold text-navy-900">{shown.booking.room?.name}</p>
@@ -66,9 +75,14 @@ export default function CheckInPage() {
                 </p>
               </div>
             )}
-            <div className="mt-6 flex justify-center gap-2">
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              {shown.retry && (
+                <Button onClick={retry} icon="refresh">
+                  Try again
+                </Button>
+              )}
               <Button href="/dashboard/attendance" variant={ok ? "primary" : "dark"}>
-                {ok ? "My check-ins" : "Try scanning again"}
+                {ok ? "My check-ins" : "Scan another code"}
               </Button>
               <Button href="/dashboard" variant="outline">
                 Dashboard

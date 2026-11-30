@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, tokenStore } from "@/lib/api";
+import { getDeviceId } from "@/lib/device";
 
 const AuthContext = createContext(null);
 
@@ -27,7 +28,8 @@ export default function AuthProvider({ children }) {
   }, []);
 
   const authenticate = useCallback(async (role, mode, payload) => {
-    const { data } = await api.post(`/auth/${role}/${mode}`, payload);
+    // The device ID binds a student account to this browser (anti-proxy attendance).
+    const { data } = await api.post(`/auth/${role}/${mode}`, { ...payload, device_id: getDeviceId() });
     tokenStore.set(data.token);
     setUser(data.user);
     return data.user;

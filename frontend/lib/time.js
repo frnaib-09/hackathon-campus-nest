@@ -28,6 +28,22 @@ export function nextQuarter(addMinutes = 0) {
   return d;
 }
 
+/**
+ * Default booking slot for the forms: starts at the next quarter hour after `leadMinutes` and
+ * lasts `lengthMinutes`. The forms take one date with a start and end time, so a slot that would
+ * run past midnight (e.g. 11:15 PM – 12:45 AM) is invalid; late in the day, use tomorrow 9:00 AM.
+ */
+export function defaultSlot(leadMinutes, lengthMinutes) {
+  let start = nextQuarter(leadMinutes);
+  let end = new Date(start.getTime() + lengthMinutes * 60000);
+  if (end.toDateString() !== start.toDateString()) {
+    start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1, 9, 0, 0, 0);
+    if (start.getTime() < Date.now()) start = nextQuarter(leadMinutes);
+    end = new Date(start.getTime() + lengthMinutes * 60000);
+  }
+  return { start, end };
+}
+
 export const fmtDate = (iso) =>
   new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { useAuth } from "@/components/auth/AuthProvider";
 import BookingRow from "@/components/dashboard/BookingRow";
+import ImpactPanel from "@/components/dashboard/ImpactPanel";
 import { Alert, Button, Card, CardTitle, Empty, PageHeader, Spinner, StatTile, StatusBadge } from "@/components/dashboard/ui";
 import { useLoad } from "@/lib/useLoad";
 import { fmtDateTime, fmtRange, fromNow } from "@/lib/time";
@@ -197,6 +198,8 @@ function AdminOverview({ data }) {
         <StatTile label="Rooms" value={s.rooms} icon="building" hint={`${s.active_rooms} open · ${s.rooms - s.active_rooms} closed`} />
         <StatTile label="People" value={s.students + s.teachers} icon="users" accent="brand" hint={`${s.students} students · ${s.teachers} teachers`} />
       </div>
+
+      <ImpactPanel impact={data.impact} />
 
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
         <Card>

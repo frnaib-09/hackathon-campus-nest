@@ -50,6 +50,12 @@ class AuthController extends Controller
             'batch' => User::normalizeBatch($data['batch'] ?? null),
         ]);
 
+        // Signing up counts as the first login: bind this device straight away.
+        $deviceId = trim((string) $request->input('device_id'));
+        if ($user->needsDeviceBinding() && $deviceId !== '' && strlen($deviceId) <= 64) {
+            $user->bindDevice($deviceId);
+        }
+
         return $this->tokenResponse($user, 201);
     }
 
@@ -58,6 +64,7 @@ class AuthController extends Controller
         $data = $request->validate([
             'email' => ['required', 'string', 'email'],
             'password' => ['required', 'string'],
+            'device_id' => ['nullable', 'string', 'max:64'],
         ]);
 
         $user = User::where('email', strtolower($data['email']))->first();
@@ -72,6 +79,19 @@ class AuthController extends Controller
             throw ValidationException::withMessages([
                 'email' => "This is not a {$role->label()} account. Please use the {$user->role->label()} sign-in page.",
             ]);
+        }
+
+        // Anti-proxy: a student account works on one device. The first login binds it.
+        if ($user->needsDeviceBinding()) {
+            $deviceId = trim((string) ($data['device_id'] ?? ''));
+            if ($deviceId === '') {
+                throw ValidationException::withMessages(['device_id' => 'Your device could not be identified. Reload the page and try again.']);
+            }
+            if (! $user->bindDevice($deviceId)) {
+                throw ValidationException::withMessages([
+                    'email' => 'This account is already linked to another device. Sign in on your own phone, or ask an admin to reset your device.',
+                ]);
+            }
         }
 
         return $this->tokenResponse($user);
@@ -112,6 +132,7 @@ class AuthController extends Controller
             'university_id' => $user->university_id,
             'department' => $user->department,
             'batch' => $user->batch,
+            'device_bound' => $user->device_id !== null,
         ];
     }
 }

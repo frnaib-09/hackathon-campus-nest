@@ -74,6 +74,10 @@ class RoomController extends Controller
             'building' => ['required', 'string', 'max:255'],
             'floor' => ['required', 'integer', 'min:-5', 'max:200'],
             'capacity' => ['required', 'integer', 'min:1', 'max:10000'],
+            // Room position for the attendance location check (both or neither).
+            'latitude' => ['nullable', 'required_with:longitude', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'required_with:latitude', 'numeric', 'between:-180,180'],
+            'radius_meters' => ['nullable', 'integer', 'min:5', 'max:5000'],
             'features' => ['nullable', 'array'],
             'features.*' => [Rule::in(Room::FEATURES)],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -82,6 +86,7 @@ class RoomController extends Controller
 
         $data['code'] = strtoupper($data['code']);
         $data['features'] = array_values(array_unique($data['features'] ?? []));
+        $data['radius_meters'] = $data['radius_meters'] ?? (int) config('attendance.default_radius_meters', 50);
 
         return $data;
     }

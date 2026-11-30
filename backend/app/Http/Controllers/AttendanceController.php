@@ -10,50 +10,62 @@ use App\Models\Attendance;
 use App\Models\Booking;
 use App\Models\Room;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
+use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 /**
- * QR attendance (bonus feature).
- * Every room has a secret QR token. A student scans the code on the door; if an approved booking
- * is running in that room right now, the student is marked present for it. The booking owner
- * (usually the teacher) sees the list and can add or remove students by hand.
+ * QR attendance.
+ *
+ * Every booking has its own secret token. The teacher shows the booking's QR code; a signed-in
+ * student scans it and is marked present if:
+ *   - the scan is inside the attendance window (start → start + ATTENDANCE_WINDOW_MINUTES),
+ *   - the phone is the device bound to the student's account (anti-proxy),
+ *   - that phone hasn't already checked in another student for this booking,
+ *   - the phone is within the room's radius (Haversine; ATTENDANCE_LOCATION_CHECK).
+ * The older room-door QR and the 6-digit code go through the same checks.
+ * After the window closes, the teacher marks latecomers by hand (source "manual").
  */
 class AttendanceController extends Controller
 {
-    /** POST /attendance/check-in  {token}  (students) */
+    /** POST /attendance/check-in  {token, device_id, latitude, longitude, accuracy}  (students) */
     public function checkIn(Request $request): JsonResponse
     {
-        $data = $request->validate(['token' => ['required', 'string', 'max:64']]);
+        $data = $request->validate(['token' => ['required', 'string', 'max:64']] + $this->scanRules());
 
         Booking::releaseNoShows();
 
-        $room = Room::where('qr_token', $data['token'])->first();
-        if (! $room) {
-            throw ValidationException::withMessages(['token' => 'This QR code is not valid. It may have been replaced.']);
-        }
+        // A booking's own QR (preferred)…
+        $booking = Booking::where('attendance_token', $data['token'])->with('room', 'user', 'teacher')->first();
 
-        $booking = $room->bookings()->runningNow()->with('room', 'user', 'teacher')->orderBy('start_at')->first();
+        // …or the room-door QR, which means "whatever is running in this room now".
         if (! $booking) {
-            throw ValidationException::withMessages([
-                'token' => "No approved class or session is running in {$room->name} right now.",
-            ]);
+            $room = Room::where('qr_token', $data['token'])->first();
+            if (! $room) {
+                throw ValidationException::withMessages(['token' => 'This QR code is not valid. Ask your teacher to show the current one.']);
+            }
+            $booking = $room->bookings()->runningNow()->with('room', 'user', 'teacher')->orderBy('start_at')->first();
+            if (! $booking) {
+                throw ValidationException::withMessages([
+                    'token' => "No approved class or session is running in {$room->name} right now.",
+                ]);
+            }
         }
 
-        return $this->record($booking, $request->user(), 'qr');
+        return $this->recordScan($request, $booking, 'qr');
     }
 
     /**
-     * POST /attendance/check-in-code  {code}  (students)
-     * The 6-digit code under the QR, for when scanning doesn't work. It changes every 5 minutes, so
-     * a code passed to someone who isn't in the room expires almost immediately.
+     * POST /attendance/check-in-code  {code, device_id, latitude, longitude}  (students)
+     * The 6-digit code under the room QR, for when scanning doesn't work. It changes every 5 minutes.
      */
     public function checkInWithCode(Request $request): JsonResponse
     {
-        $data = $request->validate(['code' => ['required', 'string', 'regex:/^\s*\d{3}\s?\d{3}\s*$/']], [
+        $data = $request->validate(['code' => ['required', 'string', 'regex:/^\s*\d{3}\s?\d{3}\s*$/']] + $this->scanRules(), [
             'code.regex' => 'Enter the 6-digit code shown under the QR code.',
         ]);
         $code = preg_replace('/\s+/', '', $data['code']);
@@ -67,7 +79,6 @@ class AttendanceController extends Controller
 
         Booking::releaseNoShows();
 
-        // Only rooms with a session running now can accept a code.
         $booking = Booking::runningNow()->with('room', 'user', 'teacher')->orderBy('start_at')->get()
             ->first(fn (Booking $b) => $b->room->acceptsLiveCode($code));
 
@@ -80,24 +91,123 @@ class AttendanceController extends Controller
 
         RateLimiter::clear($key);
 
-        return $this->record($booking, $request->user(), 'code');
+        return $this->recordScan($request, $booking, 'code');
     }
 
-    private function record(Booking $booking, User $user, string $method): JsonResponse
+    /** Extra fields every scan may send. */
+    private function scanRules(): array
     {
-        $attendance = Attendance::firstOrCreate(
-            ['booking_id' => $booking->id, 'user_id' => $user->id],
-            ['method' => $method, 'checked_in_at' => now()],
-        );
+        return [
+            'device_id' => ['nullable', 'string', 'max:64'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'accuracy' => ['nullable', 'numeric', 'min:0'],
+        ];
+    }
 
+    /** The one place a student's own check-in is accepted or refused. */
+    private function recordScan(Request $request, Booking $booking, string $method): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $room = $booking->room;
+
+        if ($booking->status !== BookingStatus::Approved) {
+            throw ValidationException::withMessages(['token' => 'This session is not active (it was cancelled or never approved).']);
+        }
+
+        // Scanning twice is harmless: say so before any other check.
+        $existing = Attendance::where('booking_id', $booking->id)->where('user_id', $user->id)->first();
+        if ($existing) {
+            return $this->scanResponse($booking, $existing, false);
+        }
+
+        $window = $booking->attendanceWindowState();
+        if ($window === 'not_open') {
+            throw ValidationException::withMessages([
+                'token' => 'Attendance opens when the session starts, at '.$booking->start_at->toIso8601ZuluString().'. Scan again then.',
+            ]);
+        }
+        if ($window === 'closed') {
+            throw ValidationException::withMessages(['token' => 'Attendance window closed, ask your teacher.']);
+        }
+
+        // Device binding (anti-proxy): one account ↔ one phone, one phone ↔ one student per booking.
+        $deviceId = null;
+        if ($user->needsDeviceBinding()) {
+            $deviceId = trim((string) $request->input('device_id'));
+            if ($deviceId === '') {
+                throw ValidationException::withMessages(['device_id' => 'Your device could not be identified. Reload the page and try again.']);
+            }
+            if (! $user->bindDevice($deviceId)) {
+                throw ValidationException::withMessages([
+                    'device_id' => 'Your account is linked to a different device. Use your own phone, or ask an admin to reset your device.',
+                ]);
+            }
+            if (Attendance::where('booking_id', $booking->id)->where('device_id', $deviceId)->exists()) {
+                throw ValidationException::withMessages([
+                    'device_id' => 'This device has already been used to check in a student for this session.',
+                ]);
+            }
+        }
+
+        // Location: the phone must be inside the room's radius.
+        $lat = $request->filled('latitude') ? (float) $request->input('latitude') : null;
+        $lng = $request->filled('longitude') ? (float) $request->input('longitude') : null;
+        $distance = null;
+        if ($room->hasLocation() && $lat !== null && $lng !== null) {
+            $distance = (int) round($room->distanceTo($lat, $lng));
+        }
+        if (config('attendance.location_check') && $room->hasLocation()) {
+            if ($distance === null) {
+                throw ValidationException::withMessages([
+                    'location' => 'Turn on location access so we can confirm you are in the room, then try again.',
+                ]);
+            }
+            if ($distance > $room->radius()) {
+                throw ValidationException::withMessages([
+                    'location' => "You seem to be about {$distance} m from {$room->name}. You must be within {$room->radius()} m to check in.",
+                ]);
+            }
+        }
+
+        try {
+            $attendance = Attendance::create([
+                'booking_id' => $booking->id,
+                'user_id' => $user->id,
+                'method' => $method,
+                'device_id' => $deviceId,
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'distance_meters' => $distance,
+                'checked_in_at' => now(),
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // Two scans raced: either this student (fine) or this device (refuse).
+            $existing = Attendance::where('booking_id', $booking->id)->where('user_id', $user->id)->first();
+            if ($existing) {
+                return $this->scanResponse($booking, $existing, false);
+            }
+            throw ValidationException::withMessages([
+                'device_id' => 'This device has already been used to check in a student for this session.',
+            ]);
+        }
+
+        $booking->markCheckedIn();
+
+        return $this->scanResponse($booking, $attendance, true);
+    }
+
+    private function scanResponse(Booking $booking, Attendance $attendance, bool $created): JsonResponse
+    {
         return response()->json([
-            'message' => $attendance->wasRecentlyCreated
+            'message' => $created
                 ? "You're checked in to {$booking->title}."
                 : "You were already checked in to {$booking->title}.",
-            'already' => ! $attendance->wasRecentlyCreated,
+            'already' => ! $created,
             'attendance' => new AttendanceResource($attendance),
             'booking' => new BookingResource($booking),
-        ], $attendance->wasRecentlyCreated ? 201 : 200);
+        ], $created ? 201 : 200);
     }
 
     /** GET /attendance/mine  (students) */
@@ -111,7 +221,41 @@ class AttendanceController extends Controller
         return AttendanceResource::collection($items);
     }
 
-    /** GET /bookings/{booking}/attendance  (booking owner or admin) */
+    /**
+     * GET /bookings/{booking}/qr  (booking owner, the class's teacher, or admin)
+     * The booking's own QR code. It only works during the attendance window.
+     */
+    public function bookingQr(Request $request, Booking $booking): JsonResponse
+    {
+        $this->authorizeManage($request->user(), $booking);
+        abort_if($booking->status !== BookingStatus::Approved, 422, 'The QR code is only available for approved bookings.');
+
+        $url = $booking->checkInUrl();
+
+        return response()->json([
+            'url' => $url,
+            'svg' => (string) QrCode::format('svg')->size(320)->margin(1)->errorCorrection('M')->generate($url),
+        ] + $this->windowInfo($booking));
+    }
+
+    /** POST /bookings/{booking}/start — the teacher confirms the session is happening (counts as check-in). */
+    public function start(Request $request, Booking $booking): JsonResponse
+    {
+        $this->authorizeManage($request->user(), $booking);
+        Booking::releaseNoShows();
+        $booking->refresh();
+
+        abort_if($booking->status !== BookingStatus::Approved, 422, 'Only approved bookings can be started. This one may have been released as a no-show.');
+        abort_if($booking->hasEnded(), 422, 'This session has already ended.');
+        abort_if(now()->lt($booking->start_at->copy()->subMinutes(Booking::CHECK_IN_EARLY_MINUTES)), 422,
+            'You can start the session up to '.Booking::CHECK_IN_EARLY_MINUTES.' minutes before it begins.');
+
+        $booking->markCheckedIn();
+
+        return response()->json(['message' => 'Session started. The room is marked as in use.', 'checked_in_at' => $booking->fresh()->checked_in_at?->toIso8601ZuluString()]);
+    }
+
+    /** GET /bookings/{booking}/attendance  (booking owner or admin). Polled every few seconds. */
     public function forBooking(Request $request, Booking $booking): JsonResponse
     {
         $this->authorizeManage($request->user(), $booking);
@@ -123,10 +267,28 @@ class AttendanceController extends Controller
         return response()->json([
             'booking' => new BookingResource($booking->load('room', 'user', 'teacher')),
             'data' => AttendanceResource::collection($items),
-        ]);
+            'present' => $items->count(),
+        ] + $this->windowInfo($booking));
     }
 
-    /** POST /bookings/{booking}/attendance  {university_id}  — mark a student present by hand. */
+    /** Attendance window and check-in state, with the server time so the countdown is accurate. */
+    private function windowInfo(Booking $booking): array
+    {
+        return [
+            'window' => [
+                'opens_at' => $booking->attendanceWindowOpensAt()->toIso8601ZuluString(),
+                'closes_at' => $booking->attendanceWindowClosesAt()->toIso8601ZuluString(),
+                'minutes' => Booking::windowMinutes(),
+                'state' => $booking->attendanceWindowState(),
+            ],
+            'checked_in_at' => $booking->checked_in_at?->toIso8601ZuluString(),
+            'no_show_at' => $booking->start_at->copy()->addMinutes(Booking::noShowMinutes())->toIso8601ZuluString(),
+            'location_check' => (bool) config('attendance.location_check') && $booking->room?->hasLocation(),
+            'server_now' => now()->toIso8601ZuluString(),
+        ];
+    }
+
+    /** POST /bookings/{booking}/attendance  {university_id}  — mark a student present by hand (e.g. latecomers). */
     public function mark(Request $request, Booking $booking): JsonResponse
     {
         $this->authorizeManage($request->user(), $booking);
@@ -149,6 +311,7 @@ class AttendanceController extends Controller
             ['booking_id' => $booking->id, 'user_id' => $student->id],
             ['method' => 'manual', 'checked_in_at' => now()],
         );
+        $booking->markCheckedIn();
 
         return (new AttendanceResource($attendance->load('user')))
             ->response()
