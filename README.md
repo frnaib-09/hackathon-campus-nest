@@ -4,7 +4,7 @@
 
 Students and teachers find and request classrooms, labs and seminar rooms. An admin approves or rejects every request. The server refuses double bookings, and a QR code in each room handles attendance.
 
-- **Live app:** https://hackathon-null-pointer.vercel.app
+- **Live app:** https://hackathon-campus-nest.vercel.app
 - **API:** Laravel 13 REST API, deployed on Railway
 - **Built by:** [Foyjur Rafee](https://github.com/frnaib-09) (solo), full stack: Laravel API + Next.js frontend
 
