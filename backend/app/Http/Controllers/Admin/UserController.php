@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use App\Services\Notifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -49,6 +50,7 @@ class UserController extends Controller
     public function approve(Request $request, User $user): JsonResponse
     {
         abort_if($user->isAdmin(), 422, 'Admin accounts do not need approval.');
+        $wasApproved = $user->approval_status === User::APPROVED;
 
         $user->forceFill([
             'approval_status' => User::APPROVED,
@@ -56,6 +58,9 @@ class UserController extends Controller
             'approved_by' => $request->user()->id,
             'rejection_reason' => null,
         ])->save();
+        if (! $wasApproved) {
+            Notifier::accountApproved($user);
+        }
 
         return response()->json(['message' => "{$user->name} is approved and can sign in now."]);
     }

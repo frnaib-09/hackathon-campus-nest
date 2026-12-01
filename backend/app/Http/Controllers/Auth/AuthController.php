@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\Notifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -52,6 +53,7 @@ class AuthController extends Controller
 
         // New students and teachers wait for an admin before they can sign in (no token yet).
         $user->forceFill(['approval_status' => User::PENDING])->save();
+        Notifier::registrationPending($user);
 
         // Signing up counts as the first login: bind this device straight away.
         $deviceId = trim((string) $request->input('device_id'));

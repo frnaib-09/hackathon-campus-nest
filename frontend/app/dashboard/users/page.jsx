@@ -24,23 +24,43 @@ const APPROVAL = {
 export default function UsersPage() {
   return (
     <RoleGate roles={["admin"]}>
-      <Users />
+      <UsersWithQuery />
     </RoleGate>
   );
 }
 
+// Re-mount when the query changes (e.g. the "new sign-up" notification while already on this page).
+function UsersWithQuery() {
+  const params = useSearchParams();
+  return <Users key={params.toString()} />;
+}
+
 function Users() {
   const params = useSearchParams();
-  const [approval, setApproval] = useState(() => (["pending", "rejected"].includes(params.get("approval")) ? params.get("approval") : ""));
-  const [role, setRole] = useState("");
+  const [approval, setApprovalRaw] = useState(() => (["pending", "rejected"].includes(params.get("approval")) ? params.get("approval") : ""));
+  const [role, setRoleRaw] = useState("");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  // Any filter change starts again from page 1.
+  const setApproval = (v) => {
+    setApprovalRaw(v);
+    setPage(1);
+  };
+  const setRole = (v) => {
+    setRoleRaw(v);
+    setPage(1);
+  };
   useEffect(() => {
-    const t = setTimeout(() => setSearch(q.trim()), 300);
+    const t = setTimeout(() => {
+      setSearch(q.trim());
+      setPage(1);
+    }, 300);
     return () => clearTimeout(t);
   }, [q]);
 
-  const { data, error, loading, reload } = useLoad("/admin/users", { role: role || undefined, q: search || undefined, approval: approval || undefined });
+  const { data, error, loading, reload } = useLoad("/admin/users", { role: role || undefined, q: search || undefined, approval: approval || undefined, page });
+  const meta = data?.meta;
   const pendingCount = useLoad("/admin/users", { approval: "pending" });
   const waiting = pendingCount.data?.meta?.total ?? 0;
   const users = data?.data ?? [];
@@ -187,6 +207,20 @@ function Users() {
             </tbody>
           </table>
         </Card>
+      )}
+
+      {meta && meta.last_page > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <span className="text-navy-500 tabular-nums">
+            Page {meta.current_page} of {meta.last_page}
+          </span>
+          <Button variant="outline" disabled={page >= meta.last_page} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
       )}
 
       <RejectModal

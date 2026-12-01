@@ -6,6 +6,7 @@ use App\Enums\BookingPurpose;
 use App\Enums\BookingStatus;
 use App\Enums\BookingType;
 use App\Notifications\BookingAutoCancelled;
+use App\Services\Notifier;
 use App\Services\Waitlist;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -164,6 +165,7 @@ class Booking extends Model
             if ($booking->end_at->isFuture()) {
                 rescue(fn () => $booking->user?->notify(new BookingAutoCancelled($booking)));
                 rescue(fn () => Waitlist::offerReleasedSlot($booking));
+                Notifier::noShowToAdmins($booking);
             }
         }
 

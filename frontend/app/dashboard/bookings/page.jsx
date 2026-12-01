@@ -13,7 +13,9 @@ import { useLoad } from "@/lib/useLoad";
 
 export default function BookingsPage() {
   const { user } = useAuth();
-  return user.role === "admin" ? <AdminBookings /> : <MyBookings />;
+  // Re-mount when the query changes (e.g. a notification link to ?focus= or ?tab= while already on this page).
+  const key = useSearchParams().toString();
+  return user.role === "admin" ? <AdminBookings key={key} /> : <MyBookings key={key} />;
 }
 
 /* ───────────── student / teacher ───────────── */
@@ -185,9 +187,12 @@ function AdminBookings() {
   const items = data?.data ?? [];
   const meta = data?.meta;
 
-  // The booking linked from the overview (?focus=id) opens once, until it's closed.
-  const focus = Number(params.get("focus"));
-  const detail = picked ?? (!focusDone && focus ? items.find((x) => x.id === focus) ?? null : null);
+  // The booking linked from the overview or a notification (?focus=id) opens once, until it's closed.
+  // It is fetched on its own, so it opens even when it isn't on the current tab or page.
+  const focus = Number(params.get("focus")) || null;
+  const focusLoad = useLoad(focus && !focusDone ? "/admin/bookings" : null, { id: focus });
+  const focused = focusLoad.data?.data?.find((x) => x.id === focus) ?? null;
+  const detail = picked ?? (!focusDone && focus ? items.find((x) => x.id === focus) ?? focused : null);
   const setDetail = (b) => {
     setPicked(b);
     if (!b) setFocusDone(true);

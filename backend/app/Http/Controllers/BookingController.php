@@ -10,6 +10,7 @@ use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Room;
 use App\Models\User;
+use App\Services\Notifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -113,6 +114,8 @@ class BookingController extends Controller
                 ]),
             ], 409);
         }
+
+        Notifier::bookingRequested($result);
 
         return (new BookingResource($result->load('room', 'teacher')))
             ->additional(['message' => 'Booking request sent. An administrator will review it soon.'])
@@ -291,6 +294,7 @@ class BookingController extends Controller
             'cancelled_at' => now(),
             'cancelled_by' => $user->id,
         ]);
+        Notifier::bookingCancelledByMember($booking, $user);
 
         return (new BookingResource($booking->load('room', 'teacher', 'user', 'canceller')))->additional(['message' => 'Booking cancelled.']);
     }

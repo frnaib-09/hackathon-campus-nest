@@ -13,7 +13,8 @@ export default function ProfilePage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardTitle>Account</CardTitle>
-          <ProfileForm user={user} onSaved={setUser} />
+          {/* Merge: the profile response leaves out session-only fields. */}
+          <ProfileForm user={user} onSaved={(u) => setUser((prev) => ({ ...prev, ...u }))} />
         </Card>
         <Card>
           <CardTitle>Change password</CardTitle>

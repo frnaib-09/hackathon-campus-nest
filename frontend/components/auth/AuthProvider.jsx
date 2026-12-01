@@ -19,7 +19,8 @@ export default function AuthProvider({ children }) {
     session
       .then((u) => !cancelled && setUser(u))
       .catch((err) => {
-        if (err?.response?.status === 401) tokenStore.clear();
+        // 401: token expired. 403: account not approved / rejected (the server already revoked the token).
+        if ([401, 403].includes(err?.response?.status)) tokenStore.clear();
       })
       .finally(() => !cancelled && setReady(true));
     return () => {

@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Room;
+use App\Services\Notifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -28,11 +29,13 @@ class BookingController extends Controller
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date'],
             'when' => ['nullable', Rule::in(['upcoming', 'past'])],
+            'id' => ['nullable', 'integer'],
         ]);
 
         $bookings = Booking::query()
             ->with('room', 'user', 'reviewer', 'teacher', 'canceller')
             ->withCount('attendances')
+            ->when($data['id'] ?? null, fn ($q, $id) => $q->whereKey($id))
             ->when($data['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when($data['room_id'] ?? null, fn ($q, $r) => $q->where('room_id', $r))
             ->when($data['from'] ?? null, fn ($q, $d) => $q->where('end_at', '>', Carbon::parse($d)->utc()))
@@ -83,6 +86,7 @@ class BookingController extends Controller
         });
 
         abort_unless($ok, 409, 'Another booking already holds this room at this time.');
+        Notifier::bookingApproved($booking);
 
         return $this->respond($booking, 'Booking approved.');
     }
@@ -103,6 +107,7 @@ class BookingController extends Controller
             'reviewed_by' => $request->user()->id,
             'reviewed_at' => now(),
         ]);
+        Notifier::bookingRejected($booking);
 
         return $this->respond($booking, 'Booking rejected.');
     }
@@ -123,6 +128,7 @@ class BookingController extends Controller
             'reviewed_by' => $request->user()->id,
             'reviewed_at' => now(),
         ]);
+        Notifier::bookingCancelledByAdmin($booking, $request->user());
 
         return $this->respond($booking, 'Booking cancelled.');
     }
